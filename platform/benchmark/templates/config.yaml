@@ -1,0 +1,10 @@
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: arc-cache-benchmark-code
+data:
+{{- range $file := list "benchmark.js" "analyze.js" "meter-window.js" "cache-window.js" "sample.js" "barrier.js" "receiver-pod.json" "meter.js" }}
+  {{ $file }}: |
+{{ $.Files.Get $file | indent 4 }}
+{{- end }}

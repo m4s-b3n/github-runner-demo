@@ -1,0 +1,7 @@
+---
+apiVersion: v2
+name: arc-cache-benchmark
+description: Isolated on-demand cache benchmark controller and result server
+type: application
+version: 0.1.0
+appVersion: "1"

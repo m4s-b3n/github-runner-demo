@@ -1,0 +1,9 @@
+{
+  "arc": {
+    "identityClientId": "00000000-0000-0000-0000-000000000001",
+    "keyVaultName": "lint-only-vault",
+    "tenantId": "00000000-0000-0000-0000-000000000002",
+    "certificateVersion": "0123456789abcdef0123456789abcdef"
+  },
+  "meterCode": "// Render-only placeholder. Native chart tests inject and verify the actual meter source."
+}

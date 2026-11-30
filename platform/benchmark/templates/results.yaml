@@ -1,0 +1,97 @@
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: arc-cache-benchmark-results
+spec:
+  accessModes: [{{ .Values.resultStorage.accessMode }}]
+  storageClassName: {{ .Values.resultStorage.storageClassName | quote }}
+  resources:
+    requests:
+      storage: {{ .Values.resultStorage.size | quote }}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: arc-cache-benchmark-tls}
+spec:
+  secretName: arc-cache-benchmark-tls
+  duration: 2160h
+  renewBefore: 360h
+  privateKey: {algorithm: ECDSA, size: 256, rotationPolicy: Always}
+  usages: [server auth]
+  dnsNames:
+    - {{ printf "arc-cache-benchmark.%s.svc" .Release.Namespace | quote }}
+    - {{ printf "arc-cache-benchmark.%s.svc.cluster.local" .Release.Namespace | quote }}
+  issuerRef: {name: cache-server-ca}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: arc-cache-benchmark
+  labels: {app.kubernetes.io/name: arc-cache-benchmark}
+spec:
+  selector: {app.kubernetes.io/name: arc-cache-benchmark-results}
+  ports:
+    - {name: metrics, port: 8080, targetPort: 8080}
+    - {name: trigger, port: 8443, targetPort: 8443}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: arc-cache-benchmark-results
+  annotations:
+    checkov.io/skip1: CKV_K8S_38=The trigger server validates projected tokens and creates only its fixed installed benchmark job.
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app.kubernetes.io/name: arc-cache-benchmark-results}}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: arc-cache-benchmark-results}
+      annotations:
+        checksum/code: {{ include (print $.Template.BasePath "/config.yaml") . | sha256sum | quote }}
+    spec:
+      serviceAccountName: benchmark-results
+      automountServiceAccountToken: true
+      nodeSelector:
+{{ toYaml .Values.systemNodeSelector | indent 8 }}
+      tolerations:
+{{ toYaml .Values.tolerations | indent 8 }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: results
+          image: {{ .Values.image | quote }}
+          imagePullPolicy: {{ .Values.imagePullPolicy }}
+          command: [node, /app/benchmark.js, serve]
+          env:
+            - {name: BENCHMARK_NAMESPACE, value: {{ .Release.Namespace | quote }}}
+            - {name: DEPLOYMENT_COMMIT, value: {{ .Values.deploymentCommit | quote }}}
+            - {name: TRIGGER_NAMESPACE, value: {{ .Values.triggerNamespace | quote }}}
+          ports:
+            - {name: metrics, containerPort: 8080}
+            - {name: trigger, containerPort: 8443}
+          readinessProbe: {tcpSocket: {port: trigger}, periodSeconds: 5}
+          livenessProbe: {tcpSocket: {port: trigger}, initialDelaySeconds: 15, periodSeconds: 10}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 50m, memory: 96Mi}
+            limits: {cpu: "1", memory: 256Mi}
+          volumeMounts:
+            - {name: code, mountPath: /app, readOnly: true}
+            - {name: results, mountPath: /results}
+            - {name: tls, mountPath: /server-tls, readOnly: true}
+      volumes:
+        - name: code
+          configMap: {name: arc-cache-benchmark-code}
+        - name: results
+          persistentVolumeClaim: {claimName: arc-cache-benchmark-results}
+        - name: tls
+          secret: {secretName: arc-cache-benchmark-tls}

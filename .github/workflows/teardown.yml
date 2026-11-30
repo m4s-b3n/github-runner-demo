@@ -1,0 +1,103 @@
+---
+name: Teardown environment
+
+# checkov:skip=CKV_GHA_7:Main-only environment and exact confirmation inputs are required teardown safeguards, not arbitrary build source.
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Disposable workload environment
+        type: environment
+        required: true
+      confirm_resource_group:
+        description: Confirm workload resource group for selected environment (not the state group)
+        type: string
+        required: true
+        default: arcdemo-demo
+  schedule:
+    - cron: "0 2 * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  targets:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' || vars.SCHEDULED_TEARDOWN_ENABLED == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      environments: ${{ steps.targets.outputs.environments }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Resolve the selected target or all nightly cleanup targets
+        id: targets
+        env:
+          SELECTED_ENVIRONMENT: ${{ inputs.environment }}
+          WORKLOAD_ENVIRONMENTS: ${{ vars.WORKLOAD_ENVIRONMENTS }}
+        run: bash .github/scripts/environment.sh targets >> "$GITHUB_OUTPUT"
+
+  teardown:
+    needs: targets
+    strategy:
+      fail-fast: false
+      matrix:
+        environment: ${{ fromJSON(needs.targets.outputs.environments) }}
+    runs-on: ubuntu-latest
+    environment: ${{ matrix.environment }}
+    timeout-minutes: 120
+    # jscpd:ignore-start -- Teardown retains explicit environment-scoped OIDC instead of a reusable workflow.
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      SELECTED_ENVIRONMENT: ${{ matrix.environment }}
+      WORKLOAD_ENVIRONMENTS: ${{ vars.WORKLOAD_ENVIRONMENTS }}
+      AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+      AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+      AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+      AZURE_KEY_VAULT_NAME: ${{ vars.AZURE_KEY_VAULT_NAME }}
+      TF_STATE_GROUP: ${{ vars.TF_STATE_GROUP }}
+      TF_STATE_ACCOUNT: ${{ vars.TF_STATE_ACCOUNT }}
+      TF_STATE_CONTAINER: ${{ vars.TF_STATE_CONTAINER }}
+      # jscpd:ignore-end
+      SCHEDULED_TEARDOWN_ENABLED: ${{ vars.SCHEDULED_TEARDOWN_ENABLED }}
+      CONFIRM_RESOURCE_GROUP: ${{ inputs.confirm_resource_group }}
+    steps:
+      # jscpd:ignore-start -- Independent teardown must authenticate and install the pinned Terraform CLI.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.17.2
+          terraform_wrapper: false
+      # jscpd:ignore-end
+      - uses: Azure/use-kubelogin@0ce7c36141aa27d4934872cf00b0120804c98a29 # v1.3
+        continue-on-error: true
+        with:
+          kubelogin-version: v0.2.22
+      - uses: Azure/setup-kubectl@bda439f5f36b99b262ebdcd3613869bddb064c8e # v5.2.0
+        continue-on-error: true
+        with:
+          version: v${{ vars.AKS_KUBERNETES_VERSION }}
+      - uses: Azure/setup-azd@413f112a14d9b57e38ed09d704c451124cd4ff08 # v2.4.1
+        continue-on-error: true
+        with:
+          version: 1.40.0
+      - name: Destroy tracked workload resources
+        shell: bash
+        run: bash .github/scripts/environment.sh teardown
+      - name: Report preserved bootstrap
+        shell: bash
+        run: |
+          echo 'Workload teardown completed. Bootstrap storage, identities, state and the empty workload group were preserved.' >> "$GITHUB_STEP_SUMMARY"

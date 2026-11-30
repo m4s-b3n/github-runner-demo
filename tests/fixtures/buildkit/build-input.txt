@@ -1,0 +1,1 @@
+ARC image-cache Buildx compatibility fixture.

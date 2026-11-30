@@ -1,0 +1,21 @@
+---
+{{- range $namespace := list "arc-system" "arc-benchmark-system" }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: arc-api-access, namespace: {{ $namespace }}}
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - ports: [{protocol: TCP, port: 443}, {protocol: TCP, port: 6443}]
+---
+{{- end }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: arc-api-access, namespace: arc-runners}
+spec:
+  podSelector:
+    matchLabels: {arc.github-runner-demo/api-client: "true"}
+  policyTypes: [Egress]
+  egress:
+    - ports: [{protocol: TCP, port: 443}, {protocol: TCP, port: 6443}]

@@ -1,0 +1,14 @@
+---
+extends: default
+rules:
+  line-length: disable
+  truthy:
+    check-keys: false
+  braces:
+    min-spaces-inside: 0
+    max-spaces-inside: 1
+  brackets:
+    min-spaces-inside: 0
+    max-spaces-inside: 1
+  comments:
+    min-spaces-from-content: 1

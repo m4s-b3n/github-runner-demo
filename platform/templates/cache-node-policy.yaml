@@ -1,0 +1,17 @@
+---
+apiVersion: cilium.io/v2
+kind: CiliumClusterwideNetworkPolicy
+metadata:
+  name: arc-demo-node-cache
+spec:
+  enableDefaultDeny: {ingress: false}
+  endpointSelector:
+    matchLabels:
+      k8s:io.kubernetes.pod.namespace: cache
+      k8s:app: registry-cache
+  # Cilium ipBlock rules do not match node identities, including containerd pulls.
+  ingress:
+    - fromEntities: [host, remote-node]
+      toPorts:
+        - ports:
+            - {port: "8443", protocol: TCP}

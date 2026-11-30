@@ -1,0 +1,533 @@
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata: { name: cert-manager, namespace: flux-system }
+spec:
+  releaseName: cert-manager
+  interval: 10m
+  timeout: 15m
+  targetNamespace: cert-manager
+  chartRef: { kind: OCIRepository, name: cert-manager }
+  install:
+    createNamespace: true
+    crds: CreateReplace
+    remediation: { retries: 3 }
+  upgrade:
+    crds: CreateReplace
+    remediation: { retries: 3 }
+  values:
+    crds: { enabled: true }
+    nodeSelector: { kubernetes.azure.com/mode: system }
+    tolerations: [{ key: CriticalAddonsOnly, operator: Exists }]
+    webhook:
+      nodeSelector: { kubernetes.azure.com/mode: system }
+      tolerations: [{ key: CriticalAddonsOnly, operator: Exists }]
+    cainjector:
+      nodeSelector: { kubernetes.azure.com/mode: system }
+      tolerations: [{ key: CriticalAddonsOnly, operator: Exists }]
+    startupapicheck:
+      nodeSelector: { kubernetes.azure.com/mode: system }
+      tolerations: [{ key: CriticalAddonsOnly, operator: Exists }]
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata: { name: foundation, namespace: flux-system }
+spec:
+  releaseName: foundation
+  interval: 10m
+  timeout: 15m
+  targetNamespace: platform-system
+  dependsOn: [{ name: cert-manager }]
+  chart:
+    spec:
+      chart: ./platform
+      reconcileStrategy: Revision
+      sourceRef: { kind: GitRepository, name: flux-system }
+  install:
+    { createNamespace: true, disableWait: true, remediation: { retries: 3 } }
+  upgrade: { disableWait: true, remediation: { retries: 3 } }
+  values:
+    arc:
+      identityClientId: "${ARC_IDENTITY_CLIENT_ID}"
+      keyVaultName: "${KEY_VAULT_NAME}"
+      tenantId: "${TENANT_ID}"
+      certificateVersion: "${ARC_VAULT_CERT_VERSION}"
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata: { name: registry-cache, namespace: flux-system }
+spec:
+  releaseName: registry-cache
+  interval: 10m
+  timeout: 15m
+  targetNamespace: platform-system
+  dependsOn: [{ name: foundation }]
+  chart:
+    spec:
+      chart: ./platform/registry-cache
+      reconcileStrategy: Revision
+      sourceRef: { kind: GitRepository, name: flux-system }
+  install:
+    strategy: { name: RetryOnFailure, retryInterval: 2m }
+  upgrade:
+    strategy: { name: RetryOnFailure, retryInterval: 2m }
+  valuesFrom:
+    - kind: ConfigMap
+      name: registry-meter-values
+      valuesKey: values.yaml
+  values:
+    nginx:
+      maxSize: "${STRING_QUOTE}${CACHE_MAX_BYTES}${STRING_QUOTE}"
+      inactive: "${CACHE_RETENTION_DAYS}d"
+      pvcSize: "${CACHE_PVC_SIZE}"
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata: { name: trust-manager, namespace: flux-system }
+spec:
+  releaseName: trust-manager
+  interval: 10m
+  timeout: 15m
+  targetNamespace: cert-manager
+  dependsOn: [{ name: registry-cache }]
+  chartRef: { kind: OCIRepository, name: trust-manager }
+  install: { remediation: { retries: 3 } }
+  upgrade: { remediation: { retries: 3 } }
+  values:
+    defaultPackage: { enabled: false }
+    nodeSelector: { kubernetes.azure.com/mode: system }
+    tolerations: [{ key: CriticalAddonsOnly, operator: Exists }]
+    app:
+      trust: { namespace: cache }
+      targetNamespaces: [arc-buildkit, arc-benchmark-runners]
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata: { name: rootless-buildkit, namespace: flux-system }
+spec:
+  releaseName: rootless-buildkit
+  interval: 10m
+  timeout: 15m
+  targetNamespace: platform-system
+  dependsOn: [{ name: trust-manager }]
+  chart:
+    spec:
+      chart: ./platform/buildkit
+      reconcileStrategy: Revision
+      sourceRef: { kind: GitRepository, name: flux-system }
+  install: { remediation: { retries: 3 } }
+  upgrade: { remediation: { retries: 3 } }
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata: { name: arc-controller, namespace: flux-system }
+spec:
+  releaseName: arc-controller
+  interval: 10m
+  timeout: 15m
+  targetNamespace: arc-system
+  dependsOn: [{ name: registry-cache }]
+  chartRef: { kind: OCIRepository, name: arc-controller }
+  install: { remediation: { retries: 3 } }
+  upgrade: { remediation: { retries: 3 } }
+  values:
+    fullnameOverride: arc-controller
+    flags:
+      { logLevel: info, logFormat: json, watchSingleNamespace: arc-runners }
+    nodeSelector: { kubernetes.azure.com/mode: system }
+    tolerations:
+      - key: CriticalAddonsOnly
+        operator: Equal
+        value: "true"
+        effect: NoSchedule
+    volumes:
+      - name: vault-client-certificate
+        secret: { secretName: arc-vault-client-cert }
+    volumeMounts:
+      - name: vault-client-certificate
+        mountPath: /vault-auth
+        readOnly: true
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata: { name: arc-demo, namespace: flux-system }
+spec:
+  releaseName: arc-demo
+  interval: 10m
+  timeout: 15m
+  targetNamespace: arc-runners
+  dependsOn: [{ name: arc-controller }]
+  chartRef: { kind: OCIRepository, name: arc-runner }
+  install: { serverSideApply: false, remediation: { retries: 3 } }
+  upgrade: { serverSideApply: disabled, remediation: { retries: 3 } }
+  values:
+    githubConfigUrl: "https://github.com/${ARC_GITHUB_REPOSITORY}"
+    githubConfigSecret: arc-github-app # checkov:skip=CKV_SECRET_6:Kubernetes Secret name, not its contents.
+    keyVault:
+      type: azure_key_vault
+      azureKeyVault:
+        url: "https://${KEY_VAULT_NAME}.vault.azure.net/"
+        tenantId: "${TENANT_ID}"
+        clientId: "${ARC_VAULT_CLIENT_ID}"
+        certificatePath: /vault-auth/client.pem
+    runnerScaleSetName: "${ARC_WORKLOAD_SCALE_SET}"
+    minRunners: 0
+    maxRunners: 2
+    listenerTemplate:
+      metadata:
+        labels:
+          { arc.github-runner-demo/scale-set: "${ARC_WORKLOAD_SCALE_SET}" }
+      spec:
+        nodeSelector: { kubernetes.azure.com/mode: system }
+        tolerations:
+          - key: CriticalAddonsOnly
+            operator: Equal
+            value: "true"
+            effect: NoSchedule
+        containers:
+          - name: listener
+            volumeMounts:
+              - name: vault-client-certificate
+                mountPath: /vault-auth
+                readOnly: true
+        volumes:
+          - name: vault-client-certificate
+            secret: { secretName: arc-vault-client-cert }
+    containerMode:
+      type: kubernetes
+      kubernetesModeWorkVolumeClaim:
+        accessModes: [ReadWriteOnce]
+        storageClassName: managed-csi
+        resources:
+          requests: { storage: 8Gi }
+    template:
+      metadata:
+        labels: { arc.github-runner-demo/api-client: "true" }
+      spec:
+        nodeSelector:
+          workload: github-runners
+          cache.github-runner-demo/ready: "true"
+        tolerations:
+          - key: workload
+            operator: Equal
+            value: github-runners
+            effect: NoSchedule
+        securityContext:
+          seccompProfile: { type: RuntimeDefault }
+        containers:
+          - name: runner
+            image: ghcr.io/actions/actions-runner:2.338.2@sha256:6d0b2d80d80f143f77dcb676e50920100bbb547e39e883454d57f45ab8c31300
+            env:
+              - { name: ACTIONS_RUNNER_USE_KUBE_SCHEDULER, value: "true" }
+              - name: ACTIONS_RUNNER_CONTAINER_HOOK_TEMPLATE
+                value: /home/runner/pod-template.yaml
+            volumeMounts:
+              - name: runner-hook-template
+                mountPath: /home/runner/pod-template.yaml
+                subPath: pod-template.yaml
+                readOnly: true
+        volumes:
+          - name: runner-hook-template
+            configMap: { name: arc-hook-template }
+    controllerServiceAccount: { namespace: arc-system, name: arc-controller }
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata: { name: kube-prometheus-stack, namespace: flux-system }
+spec:
+  releaseName: kube-prometheus-stack
+  interval: 10m
+  timeout: 15m
+  targetNamespace: monitoring
+  chartRef: { kind: OCIRepository, name: kube-prometheus-stack }
+  install:
+    { createNamespace: true, crds: CreateReplace, remediation: { retries: 3 } }
+  upgrade: { crds: CreateReplace, remediation: { retries: 3 } }
+  values:
+    alertmanager: { enabled: false }
+    defaultRules: { create: false }
+    kubeControllerManager: { enabled: false }
+    kubeScheduler: { enabled: false }
+    kubeEtcd: { enabled: false }
+    kubeProxy: { enabled: false }
+    coreDns: { enabled: false }
+    kubeDns: { enabled: false }
+    kubelet: { enabled: false }
+    kubeStateMetrics: { enabled: false }
+    nodeExporter: { enabled: false }
+    prometheusOperator:
+      nodeSelector: { kubernetes.azure.com/mode: system }
+      tolerations: [{ key: CriticalAddonsOnly, operator: Exists }]
+      resources:
+        requests: { cpu: 50m, memory: 128Mi }
+        limits: { cpu: 500m, memory: 512Mi }
+      admissionWebhooks:
+        patch:
+          nodeSelector: { kubernetes.azure.com/mode: system }
+          tolerations: [{ key: CriticalAddonsOnly, operator: Exists }]
+          resources:
+            requests: { cpu: 20m, memory: 32Mi }
+            limits: { cpu: 200m, memory: 128Mi }
+    prometheus:
+      prometheusSpec:
+        nodeSelector: { kubernetes.azure.com/mode: system }
+        tolerations: [{ key: CriticalAddonsOnly, operator: Exists }]
+        resources:
+          requests: { cpu: 100m, memory: 256Mi }
+          limits: { cpu: "1", memory: 1Gi }
+        retention: 7d
+        retentionSize: 4GB
+        storageSpec:
+          volumeClaimTemplate:
+            spec:
+              storageClassName: managed-csi
+              accessModes: [ReadWriteOnce]
+              resources: { requests: { storage: 8Gi } }
+    grafana:
+      defaultDashboardsEnabled: false
+      service: { type: ClusterIP }
+      ingress: { enabled: false }
+      deploymentStrategy: { type: Recreate }
+      rbac: { namespaced: true }
+      # jscpd:ignore-start -- Monitoring components use the same explicit system-pool scheduling and resource bounds.
+      nodeSelector: { kubernetes.azure.com/mode: system }
+      tolerations: [{ key: CriticalAddonsOnly, operator: Exists }]
+      resources:
+        requests: { cpu: 50m, memory: 128Mi }
+        limits: { cpu: 500m, memory: 512Mi }
+      # jscpd:ignore-end
+      persistence:
+        enabled: true
+        storageClassName: managed-csi
+        size: 2Gi
+      sidecar:
+        resources:
+          requests: { cpu: 20m, memory: 64Mi }
+          limits: { cpu: 200m, memory: 256Mi }
+        dashboards: { enabled: true, searchNamespace: monitoring }
+        datasources: { enabled: true, searchNamespace: monitoring }
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata: { name: benchmark-cache, namespace: flux-system }
+spec:
+  # jscpd:ignore-start -- Production and measurement caches must be independent releases of the same chart.
+  releaseName: benchmark-cache
+  interval: 10m
+  timeout: 15m
+  targetNamespace: platform-system
+  dependsOn: [{ name: foundation }]
+  chart:
+    spec:
+      chart: ./platform/registry-cache
+      reconcileStrategy: Revision
+      sourceRef: { kind: GitRepository, name: flux-system }
+  install: { remediation: { retries: 3 } }
+  upgrade: { remediation: { retries: 3 } }
+  # jscpd:ignore-end
+  valuesFrom:
+    - { kind: ConfigMap, name: registry-meter-values, valuesKey: values.yaml }
+  values:
+    namespace: arc-benchmark
+    createNamespace: true
+    benchmark: { enabled: true }
+    nginx:
+      clusterIP: ""
+      maxSize: "20000000000"
+      inactive: "${CACHE_RETENTION_DAYS}d"
+      pvcSize: 32Gi
+    meter: { originIP: "", peerIP: "" }
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata: { name: benchmark-runner, namespace: flux-system }
+spec:
+  releaseName: benchmark-runner
+  interval: 10m
+  timeout: 15m
+  targetNamespace: arc-benchmark
+  dependsOn: [{ name: benchmark-cache }]
+  chart:
+    spec:
+      chart: ./platform/benchmark
+      reconcileStrategy: Revision
+      sourceRef: { kind: GitRepository, name: flux-system }
+  install: { remediation: { retries: 3 } }
+  upgrade: { remediation: { retries: 3 } }
+  values:
+    deploymentCommit: "${DEPLOYMENT_COMMIT}"
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata: { name: benchmark-arc-policy, namespace: flux-system }
+spec:
+  releaseName: benchmark-arc-policy
+  interval: 10m
+  timeout: 15m
+  targetNamespace: arc-benchmark-runners
+  dependsOn: [{ name: benchmark-runner }, { name: trust-manager }]
+  chart:
+    spec:
+      chart: ./platform/benchmark-arc
+      # jscpd:ignore-start -- Independent policy charts use the same Flux source and remediation policy.
+      reconcileStrategy: Revision
+      sourceRef: { kind: GitRepository, name: flux-system }
+  install: { remediation: { retries: 3 } }
+  upgrade: { remediation: { retries: 3 } }
+  # jscpd:ignore-end
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata: { name: arc-benchmark-controller, namespace: flux-system }
+spec:
+  releaseName: arc-benchmark-controller
+  interval: 10m
+  timeout: 15m
+  targetNamespace: arc-benchmark-system
+  dependsOn: [{ name: arc-controller }, { name: benchmark-arc-policy }]
+  chartRef: { kind: OCIRepository, name: arc-controller }
+  install: { crds: Skip, remediation: { retries: 3 } }
+  upgrade: { crds: Skip, remediation: { retries: 3 } }
+  values:
+    fullnameOverride: arc-benchmark-controller
+    flags:
+      logLevel: info
+      logFormat: json
+      watchSingleNamespace: arc-benchmark-runners
+    # jscpd:ignore-start -- The isolated official controller uses the same scheduling and vault-certificate mount.
+    nodeSelector: { kubernetes.azure.com/mode: system }
+    tolerations:
+      - key: CriticalAddonsOnly
+        operator: Equal
+        value: "true"
+        effect: NoSchedule
+    volumes:
+      - name: vault-client-certificate
+        secret: { secretName: arc-vault-client-cert }
+    volumeMounts:
+      - name: vault-client-certificate
+        mountPath: /vault-auth
+        readOnly: true
+    # jscpd:ignore-end
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata: { name: arc-benchmark, namespace: flux-system }
+spec:
+  releaseName: arc-benchmark
+  interval: 10m
+  timeout: 15m
+  targetNamespace: arc-benchmark-runners
+  dependsOn:
+    [{ name: arc-benchmark-controller }, { name: benchmark-arc-policy }]
+  # jscpd:ignore-start -- Official ARC scale sets share vault authentication but have separate namespaces and identities.
+  chartRef: { kind: OCIRepository, name: arc-runner }
+  install: { serverSideApply: false, remediation: { retries: 3 } }
+  upgrade: { serverSideApply: disabled, remediation: { retries: 3 } }
+  values:
+    githubConfigUrl: "https://github.com/${ARC_GITHUB_REPOSITORY}"
+    githubConfigSecret: arc-github-app # checkov:skip=CKV_SECRET_6:Kubernetes Secret name, not its contents.
+    keyVault:
+      type: azure_key_vault
+      azureKeyVault:
+        url: "https://${KEY_VAULT_NAME}.vault.azure.net/"
+        tenantId: "${TENANT_ID}"
+        clientId: "${ARC_VAULT_CLIENT_ID}"
+        certificatePath: /vault-auth/client.pem
+    # jscpd:ignore-end
+    runnerScaleSetName: "${ARC_BENCHMARK_SCALE_SET}"
+    minRunners: 0
+    maxRunners: 1
+    listenerTemplate:
+      metadata:
+        labels:
+          { arc.github-runner-demo/scale-set: "${ARC_BENCHMARK_SCALE_SET}" }
+      # jscpd:ignore-start -- Each isolated listener needs the official controller's certificate and scheduling contract.
+      spec:
+        nodeSelector: { kubernetes.azure.com/mode: system }
+        tolerations:
+          - key: CriticalAddonsOnly
+            operator: Equal
+            value: "true"
+            effect: NoSchedule
+        containers:
+          - name: listener
+            volumeMounts:
+              - name: vault-client-certificate
+                mountPath: /vault-auth
+                readOnly: true
+        volumes:
+          - name: vault-client-certificate
+            secret: { secretName: arc-vault-client-cert }
+      # jscpd:ignore-end
+    template:
+      metadata:
+        labels: { benchmark.github-runner-demo/trigger: "true" }
+      spec:
+        serviceAccountName: benchmark-trigger
+        automountServiceAccountToken: false
+        nodeSelector:
+          workload: github-runners
+          cache.github-runner-demo/ready: "true"
+        tolerations:
+          - key: workload
+            operator: Equal
+            value: github-runners
+            effect: NoSchedule
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 1001
+          runAsGroup: 1001
+          seccompProfile: { type: RuntimeDefault }
+        containers:
+          - name: runner
+            image: ghcr.io/actions/actions-runner:2.338.2@sha256:6d0b2d80d80f143f77dcb676e50920100bbb547e39e883454d57f45ab8c31300
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities: { drop: [ALL] }
+            env:
+              - { name: BENCHMARK_TOKEN_FILE, value: /var/run/benchmark/token }
+              - { name: BENCHMARK_CA_FILE, value: /var/run/benchmark-ca/ca.crt }
+            resources:
+              requests: { cpu: 100m, memory: 256Mi }
+              limits: { cpu: "1", memory: 1Gi }
+            volumeMounts:
+              - name: benchmark-token
+                mountPath: /var/run/benchmark
+                readOnly: true
+              - name: benchmark-ca
+                mountPath: /var/run/benchmark-ca
+                readOnly: true
+        volumes:
+          - name: benchmark-token
+            projected:
+              sources:
+                - serviceAccountToken:
+                    {
+                      audience: arc-cache-benchmark,
+                      expirationSeconds: 3600,
+                      path: token,
+                    }
+          - name: benchmark-ca
+            configMap:
+              name: arc-benchmark-public-ca
+              items: [{ key: ca.crt, path: ca.crt }]
+    controllerServiceAccount:
+      { namespace: arc-benchmark-system, name: arc-benchmark-controller }
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata: { name: benchmark-observability, namespace: flux-system }
+spec:
+  releaseName: benchmark-observability
+  interval: 10m
+  timeout: 15m
+  targetNamespace: monitoring
+  dependsOn: [{ name: kube-prometheus-stack }, { name: benchmark-runner }]
+  chart:
+    spec:
+      chart: ./platform/observability
+      reconcileStrategy: Revision
+      sourceRef: { kind: GitRepository, name: flux-system }
+  install: { remediation: { retries: 3 } }
+  upgrade: { remediation: { retries: 3 } }

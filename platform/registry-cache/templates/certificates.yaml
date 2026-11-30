@@ -1,0 +1,72 @@
+---
+{{- $namespace := include "registry-cache.namespace" . }}
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata: {name: cache-bootstrap, namespace: {{ $namespace }}}
+spec:
+  selfSigned: {}
+{{- $roots := list "cache-server" "cache-origin-client" }}
+{{- if .Values.benchmark.enabled }}
+{{- $roots = concat $roots (list "cache-peer-client" "cache-receiver-client") }}
+{{- end }}
+{{- range $root := $roots }}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: {{ $root }}-ca, namespace: {{ $namespace }}}
+spec:
+  isCA: true
+  commonName: {{ $root }}-ca
+  secretName: {{ $root }}-ca
+  duration: 87600h
+  renewBefore: 720h
+  privateKey: {algorithm: ECDSA, size: 256, rotationPolicy: Never}
+  issuerRef: {name: cache-bootstrap}
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata: {name: {{ $root }}-ca, namespace: {{ $namespace }}}
+spec:
+  ca: {secretName: {{ $root }}-ca}
+{{- end }}
+{{- $servers := list (dict "name" "cache-tls" "service" "registry-cache" "ip" .Values.nginx.clusterIP) (dict "name" "origin-meter-tls" "service" "origin-meter" "ip" .Values.meter.originIP) }}
+{{- if .Values.benchmark.enabled }}
+{{- $servers = append $servers (dict "name" "peer-meter-tls" "service" "peer-meter" "ip" .Values.meter.peerIP) }}
+{{- end }}
+{{- range $server := $servers }}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: {{ $server.name }}, namespace: {{ $namespace }}}
+spec:
+  secretName: {{ $server.name }}
+  duration: 2160h
+  renewBefore: 360h
+  privateKey: {algorithm: ECDSA, size: 256, rotationPolicy: Always}
+  usages: [server auth]
+  dnsNames:
+    - {{ printf "%s.%s.svc" $server.service $namespace | quote }}
+    - {{ printf "%s.%s.svc.cluster.local" $server.service $namespace | quote }}
+  {{- if $server.ip }}
+  ipAddresses: [{{ $server.ip | quote }}]
+  {{- end }}
+  issuerRef: {name: cache-server-ca}
+{{- end }}
+{{- $clients := list (dict "name" "cache-origin-client" "issuer" "cache-origin-client-ca") }}
+{{- if .Values.benchmark.enabled }}
+{{- $clients = concat $clients (list (dict "name" "cache-peer-client" "issuer" "cache-peer-client-ca") (dict "name" "cache-receiver-client" "issuer" "cache-receiver-client-ca")) }}
+{{- end }}
+{{- range $client := $clients }}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: {{ $client.name }}, namespace: {{ $namespace }}}
+spec:
+  secretName: {{ $client.name }}
+  commonName: {{ $client.name }}
+  duration: 2160h
+  renewBefore: 360h
+  privateKey: {algorithm: ECDSA, size: 256, rotationPolicy: Always}
+  usages: [client auth]
+  issuerRef: {name: {{ $client.issuer }}}
+{{- end }}

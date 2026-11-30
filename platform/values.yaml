@@ -1,0 +1,11 @@
+---
+cache:
+  clusterIP: 10.0.80.80
+  nodeCIDR: 10.100.0.0/22
+  hostsDirectory: /etc/containerd/certs.d
+  routingImage: docker.io/alpine/k8s@sha256:f7dbea27672a55bc2b7dd17cdec2d7a03664a7abef9852cbb8be845d9e70c308
+arc:
+  identityClientId: ""
+  keyVaultName: ""
+  tenantId: ""
+  certificateVersion: ""

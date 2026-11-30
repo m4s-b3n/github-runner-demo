@@ -1,0 +1,20 @@
+---
+image: node:26.13.1-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5
+imagePullPolicy: IfNotPresent
+benchmarkImage: ghcr.io/super-linter/super-linter@sha256:7620fb6f07a1908b0642d9ddc4f49da7d9f2b9497bcafee4d3d151d1e5567c0b
+kindFixture: false
+deploymentCommit: ""
+triggerNamespace: arc-benchmark-runners
+systemNodeSelector:
+  kubernetes.azure.com/mode: system
+tolerations:
+  - key: CriticalAddonsOnly
+    operator: Exists
+nodeSelector: workload=github-runners,cache.github-runner-demo/ready=true
+containerdPath: /usr/bin/containerd
+cacheAuthSha256: 2f90ed6fd7e85d52fa1393f00f4d50562f54a56809899f47be2ef0c9e331307b # gitleaks:allow -- Public source checksum, not a credential.
+activeDeadlineSeconds: 5400
+resultStorage:
+  storageClassName: azurefile-csi
+  accessMode: ReadWriteMany
+  size: 5Gi

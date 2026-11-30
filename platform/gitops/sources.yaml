@@ -1,0 +1,68 @@
+---
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata: { name: cert-manager, namespace: flux-system }
+spec:
+  interval: 1h
+  url: oci://quay.io/jetstack/charts/cert-manager
+  layerSelector:
+    {
+      mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip,
+      operation: copy,
+    }
+  ref: { tag: v1.21.3 }
+---
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata: { name: trust-manager, namespace: flux-system }
+spec:
+  interval: 1h
+  url: oci://quay.io/jetstack/charts/trust-manager
+  layerSelector:
+    {
+      mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip,
+      operation: copy,
+    }
+  ref: { tag: v0.26.0 }
+---
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata: { name: arc-controller, namespace: flux-system }
+spec:
+  interval: 1h
+  url: oci://ghcr.io/actions/actions-runner-controller-charts/gha-runner-scale-set-controller
+  layerSelector:
+    {
+      mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip,
+      operation: copy,
+    }
+  ref: { tag: "0.15.1" }
+---
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata: { name: arc-runner, namespace: flux-system }
+spec:
+  interval: 1h
+  url: oci://ghcr.io/actions/actions-runner-controller-charts/gha-runner-scale-set
+  # jscpd:ignore-start -- Separate OCI resources must select the same signed chart layer and ARC version.
+  layerSelector:
+    {
+      mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip,
+      operation: copy,
+    }
+  ref: { tag: "0.15.1" }
+  # jscpd:ignore-end
+---
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata: { name: kube-prometheus-stack, namespace: flux-system }
+spec:
+  interval: 1h
+  url: oci://ghcr.io/prometheus-community/charts/kube-prometheus-stack
+  layerSelector:
+    {
+      mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip,
+      operation: copy,
+    }
+  ref:
+    digest: sha256:7aa8ea5df43747e21f92b565d0a57ec35e70b0b971212d7e3d08a274dd9b5864

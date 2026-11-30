@@ -1,0 +1,4 @@
+---
+{{ .Files.Get "arc/security.yaml" }}
+---
+{{ .Files.Get "arc/hook-template.yaml" }}

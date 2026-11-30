@@ -1,0 +1,81 @@
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: arc-buildkit-pod-guard
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        arc.github-runner-demo/buildkit: "true"
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods]
+  validations:
+    - expression: >-
+        object.metadata.name == "buildkit-0" &&
+        object.spec.serviceAccountName == "buildkit" &&
+        has(object.spec.automountServiceAccountToken) && !object.spec.automountServiceAccountToken &&
+        (!has(object.spec.hostNetwork) || !object.spec.hostNetwork) &&
+        (!has(object.spec.hostPID) || !object.spec.hostPID) &&
+        (!has(object.spec.hostIPC) || !object.spec.hostIPC) &&
+        (!has(object.spec.initContainers) || size(object.spec.initContainers) == 0) &&
+        object.spec.containers.size() == 1 &&
+        object.spec.containers.all(c,
+          c.name == "buildkitd" &&
+          c.image == "moby/buildkit:v0.35.1-rootless@sha256:7d02292556e66feea6d2d89b7ec143503b57e4f59a4efc6b7ece8547e4d3e5be" &&
+          has(c.securityContext) &&
+          (!has(c.securityContext.privileged) || !c.securityContext.privileged) &&
+          has(c.securityContext.capabilities) &&
+          has(c.securityContext.capabilities.add) &&
+          size(c.securityContext.capabilities.add) == 2 &&
+          "SETUID" in c.securityContext.capabilities.add &&
+          "SETGID" in c.securityContext.capabilities.add &&
+          has(c.securityContext.capabilities.drop) && "ALL" in c.securityContext.capabilities.drop
+        ) &&
+        has(object.spec.securityContext) &&
+        object.spec.securityContext.runAsUser == 1000 &&
+        object.spec.securityContext.runAsGroup == 1000 &&
+        has(object.spec.volumes) && object.spec.volumes.all(v,
+          has(v.emptyDir) ||
+          (has(v.configMap) && v.configMap.name in ["buildkit-config", "arc-buildkit-cache-ca"])
+        )
+      message: only the pinned rootless BuildKit pod and its public configuration volumes are permitted
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: arc-buildkit-pod-guard
+spec:
+  policyName: arc-buildkit-pod-guard
+  validationActions: [Deny]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: arc-buildkit-no-ephemeral-containers
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        arc.github-runner-demo/buildkit: "true"
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [UPDATE]
+        resources: [pods/ephemeralcontainers]
+  validations:
+    - expression: "false"
+      message: ephemeral containers are not permitted in the BuildKit namespace
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: arc-buildkit-no-ephemeral-containers
+spec:
+  policyName: arc-buildkit-no-ephemeral-containers
+  validationActions: [Deny]

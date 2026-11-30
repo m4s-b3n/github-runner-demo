@@ -1,0 +1,32 @@
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: arc-buildkit-client
+  namespace: arc-runners
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: arc-buildkit-client-config
+  namespace: arc-runners
+data:
+  kubeconfig: |
+    apiVersion: v1
+    kind: Config
+    clusters:
+      - name: cluster
+        cluster:
+          server: https://kubernetes.default.svc
+          certificate-authority: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+    users:
+      - name: buildkit-client
+        user:
+          tokenFile: /var/run/secrets/kubernetes.io/serviceaccount/token
+    contexts:
+      - name: buildkit
+        context:
+          cluster: cluster
+          user: buildkit-client
+          namespace: arc-buildkit
+    current-context: buildkit

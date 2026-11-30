@@ -1,0 +1,25 @@
+---
+apiVersion: cilium.io/v2
+kind: CiliumClusterwideNetworkPolicy
+metadata:
+  name: arc-demo-local-dns
+spec:
+  # Add DNS permission without isolating Pods that have no existing egress policy.
+  enableDefaultDeny: {egress: false}
+  endpointSelector:
+    matchExpressions:
+      - key: k8s:io.kubernetes.pod.namespace
+        operator: In
+        values: [cache, arc-benchmark, arc-system, arc-benchmark-system, arc-runners, arc-benchmark-runners, arc-buildkit]
+  egress:
+    - toCIDR: [169.254.10.11/32]
+      toPorts:
+        - ports:
+            - {port: "53", protocol: UDP}
+            - {port: "53", protocol: TCP}
+    # Cilium classifies the node-local resolver as host, not an ipBlock destination.
+    - toEntities: [host]
+      toPorts:
+        - ports:
+            - {port: "53", protocol: UDP}
+            - {port: "53", protocol: TCP}

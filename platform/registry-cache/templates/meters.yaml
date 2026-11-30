@@ -1,0 +1,138 @@
+---
+{{- $namespace := include "registry-cache.namespace" . }}
+{{- $meters := list "origin" }}
+{{- if .Values.benchmark.enabled }}
+{{- $meters = append $meters "peer" }}
+{{- end }}
+{{- range $name := $meters }}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: {{ $name }}-meter, namespace: {{ $namespace }}}
+spec:
+  {{- $ip := ternary $.Values.meter.originIP $.Values.meter.peerIP (eq $name "origin") }}
+  {{- if $ip }}
+  clusterIP: {{ $ip | quote }}
+  {{- end }}
+  selector: {app: {{ $name }}-meter}
+  # jscpd:ignore-start -- The independent TLS services intentionally share this hardened listener contract.
+  ports:
+    - {name: https, port: 443, targetPort: 8443}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: {{ $name }}-meter, namespace: {{ $namespace }}}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: {{ $name }}-meter}
+  template:
+    metadata:
+      labels: {app: {{ $name }}-meter}
+      annotations:
+        checksum/code: {{ $.Values.meterCode | sha256sum | quote }}
+    spec:
+      automountServiceAccountToken: false
+      nodeSelector:
+{{ toYaml $.Values.systemNodeSelector | indent 8 }}
+      tolerations:
+{{ toYaml $.Values.tolerations | indent 8 }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: meter
+          image: {{ $.Values.meter.image | quote }}
+          imagePullPolicy: {{ $.Values.meter.imagePullPolicy }}
+          command: [node, /app/meter.js]
+          env:
+            - name: METER_UPSTREAM
+              value: {{ if eq $name "origin" }}"https://ghcr.io"{{ else }}{{ printf "https://registry-cache.%s.svc" $namespace | quote }}{{ end }}
+            - {name: METER_TLS_KEY, value: /tls/server/tls.key}
+            - {name: METER_TLS_CERT, value: /tls/server/tls.crt}
+            {{- if eq $name "origin" }}
+            - {name: METER_TOKEN_ENABLED, value: "true"}
+            {{- if $.Values.benchmark.enabled }}
+            - name: METER_TOKEN_REALM
+              value: {{ printf "https://origin-meter.%s.svc/token" $namespace | quote }}
+            {{- end }}
+            - name: METER_CLIENT_CA_FILES
+              value: {{ if $.Values.benchmark.enabled }}"/client-ca/cache/ca.crt,/client-ca/receiver/ca.crt"{{ else }}"/client-ca/cache/ca.crt"{{ end }}
+            - name: METER_CLIENT_IDENTITIES
+              value: {{ if $.Values.benchmark.enabled }}"cache=/clients/cache/tls.crt,receiver=/clients/receiver/tls.crt"{{ else }}"cache=/clients/cache/tls.crt"{{ end }}
+            {{- else }}
+            - {name: METER_CLIENT_CA_FILES, value: /client-ca/receiver/ca.crt}
+            - {name: METER_CLIENT_IDENTITIES, value: "receiver=/clients/receiver/tls.crt"}
+            - {name: METER_UPSTREAM_CA, value: /upstream-ca/ca.crt}
+            - {name: METER_UPSTREAM_CLIENT_CERT, value: /upstream-client/tls.crt}
+            - {name: METER_UPSTREAM_CLIENT_KEY, value: /upstream-client/tls.key}
+            {{- end }}
+          ports:
+            - {name: https, containerPort: 8443}
+          readinessProbe:
+            tcpSocket: {port: https}
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket: {port: https}
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          # jscpd:ignore-end
+          resources:
+{{ toYaml $.Values.meter.resources | indent 12 }}
+          volumeMounts:
+            - {name: code, mountPath: /app, readOnly: true}
+            - {name: server-tls, mountPath: /tls/server, readOnly: true}
+            {{- if eq $name "origin" }}
+            - {name: cache-ca, mountPath: /client-ca/cache, readOnly: true}
+            - {name: cache-client, mountPath: /clients/cache, readOnly: true}
+            {{- end }}
+            {{- if $.Values.benchmark.enabled }}
+            - {name: receiver-ca, mountPath: /client-ca/receiver, readOnly: true}
+            - {name: receiver-client, mountPath: /clients/receiver, readOnly: true}
+            {{- end }}
+            {{- if eq $name "peer" }}
+            - {name: upstream-ca, mountPath: /upstream-ca, readOnly: true}
+            - {name: upstream-client, mountPath: /upstream-client, readOnly: true}
+            {{- end }}
+      volumes:
+        - name: code
+          configMap: {name: registry-meter-code}
+        - name: server-tls
+          secret: {secretName: {{ $name }}-meter-tls}
+        {{- if eq $name "origin" }}
+        - name: cache-ca
+          secret:
+            secretName: cache-origin-client-ca
+            items: [{key: tls.crt, path: ca.crt}]
+        - name: cache-client
+          secret:
+            secretName: cache-origin-client
+            items: [{key: tls.crt, path: tls.crt}]
+        {{- end }}
+        {{- if $.Values.benchmark.enabled }}
+        - name: receiver-ca
+          secret:
+            secretName: cache-receiver-client-ca
+            items: [{key: tls.crt, path: ca.crt}]
+        - name: receiver-client
+          secret:
+            secretName: cache-receiver-client
+            items: [{key: tls.crt, path: tls.crt}]
+        {{- end }}
+        {{- if eq $name "peer" }}
+        - name: upstream-ca
+          secret:
+            secretName: cache-server-ca
+            items: [{key: tls.crt, path: ca.crt}]
+        - name: upstream-client
+          secret: {secretName: cache-peer-client}
+        {{- end }}
+{{- end }}

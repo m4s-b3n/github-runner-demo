@@ -1,0 +1,12 @@
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: registry-meter-values
+  namespace: flux-system
+  labels:
+    reconcile.fluxcd.io/watch: Enabled
+data:
+  values.yaml: |
+    meterCode: |
+{{ required "benchmark/meter.js must be included in the chart" (.Files.Get "benchmark/meter.js") | indent 6 }}

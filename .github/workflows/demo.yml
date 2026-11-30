@@ -1,0 +1,131 @@
+---
+name: Run demo
+
+# checkov:skip=CKV_GHA_7:Main-only environment input selects bootstrapped runners, never arbitrary build source or shell code.
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Main-only GitHub environment
+        type: environment
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: demo-${{ inputs.environment }}
+  cancel-in-progress: false
+
+jobs:
+  demo:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ${{ format('arc-workload-{0}', inputs.environment) }}
+    environment: ${{ inputs.environment }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      statuses: write
+    container:
+      # Kubernetes mode requires a job container. Reuse the official runner
+      # image, including Git, rather than adding a separate language toolchain.
+      image: ghcr.io/actions/actions-runner:2.338.2@sha256:6d0b2d80d80f143f77dcb676e50920100bbb547e39e883454d57f45ab8c31300
+    steps:
+      - name: Validate demo target
+        shell: bash
+        env:
+          AKS_KUBERNETES_VERSION: ${{ vars.AKS_KUBERNETES_VERSION }}
+        run: |
+          set -euo pipefail
+          [[ "$AKS_KUBERNETES_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+            echo '::error::Bootstrap must configure AKS_KUBERNETES_VERSION.'
+            exit 1
+          }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Load shared Super-Linter configuration
+        shell: bash
+        run: grep -Ev '^(#|$)' .github/super-linter.env >> "$GITHUB_ENV"
+      - name: Unchanged large Docker action
+        uses: super-linter/super-linter@2da136927bd4a73596db63044b504547c62cb854 # v9.0.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # A main-branch workflow_dispatch has no changed files to lint.
+          VALIDATE_ALL_CODEBASE: true
+      - name: Scan every rendered Helm chart
+        uses: docker://ghcr.io/super-linter/super-linter:v9.0.0@sha256:7620fb6f07a1908b0642d9ddc4f49da7d9f2b9497bcafee4d3d151d1e5567c0b
+        with:
+          entrypoint: /bin/bash
+          args: -c "node --test tests/lint.test.js && bash scripts/lint-helm.sh"
+      - uses: Azure/setup-kubectl@bda439f5f36b99b262ebdcd3613869bddb064c8e # v5.2.0
+        with:
+          version: v${{ vars.AKS_KUBERNETES_VERSION }}
+      - name: Connect Buildx to the in-cluster rootless builder
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          version: v0.38.1
+          driver: remote
+          endpoint: kube-pod://buildkit-0?context=buildkit&namespace=arc-buildkit&container=buildkitd
+          cache-binary: false
+      - name: Build from the original Super-Linter reference
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: tests/fixtures/buildkit
+          file: tests/fixtures/buildkit/Dockerfile
+          pull: true
+          push: false
+          outputs: type=cacheonly
+      - name: Report scope
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo 'Unchanged Docker-action and official Buildx/build-push compatibility passed. The separate in-cluster pull-performance gate must also pass.' >> "$GITHUB_STEP_SUMMARY"
+
+  pull-performance:
+    needs: demo
+    if: github.ref == 'refs/heads/main'
+    runs-on: ${{ format('arc-benchmark-{0}', inputs.environment) }}
+    environment: ${{ inputs.environment }}
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run and verify the predefined AKS benchmark
+        id: benchmark
+        shell: bash
+        run: |
+          set -euo pipefail
+          /home/runner/externals/node24/bin/node platform/benchmark/benchmark.js \
+            trigger "$RUNNER_TEMP/benchmark-results" > "$RUNNER_TEMP/benchmark-summary.json"
+      - name: Summarize the performance gate
+        if: always()
+        shell: bash
+        env:
+          BENCHMARK_OUTCOME: ${{ steps.benchmark.outcome }}
+        run: |
+          set -euo pipefail
+          {
+            echo '## AKS image-pull performance'
+            printf 'Gate step: **%s**\n\n' "$BENCHMARK_OUTCOME"
+            echo 'Exact paired CRI timings and upstream layer bytes; not node-local image hits.'
+            if [[ -s "$RUNNER_TEMP/benchmark-summary.json" ]]; then
+              echo '```json'
+              cat "$RUNNER_TEMP/benchmark-summary.json"
+              echo '```'
+            else
+              echo 'No verified summary was produced. Inspect the failed step and any preserved evidence.'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Preserve measurements and raw evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: aks-pull-evidence
+          path: ${{ runner.temp }}/benchmark-results
+          if-no-files-found: warn
+          retention-days: 7

@@ -1,0 +1,6 @@
+---
+apiVersion: v2
+name: runner-cache-platform
+description: Namespace isolation, verified cache TLS, node routing and pull instrumentation
+type: application
+version: 0.1.0

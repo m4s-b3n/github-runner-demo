@@ -1,0 +1,9 @@
+---
+quiet: true
+skip-download: true
+# No CloudFormation is present. Its single-document parser rejects Kubernetes streams.
+# Kubernetes and Helm checks still validate these resources.
+skip-framework:
+  - cloudformation
+var-file:
+  - .github/linters/helm-values.json

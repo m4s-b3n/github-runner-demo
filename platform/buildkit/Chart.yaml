@@ -1,0 +1,6 @@
+---
+apiVersion: v2
+name: arc-buildkit
+description: Repository-scoped rootless BuildKit over the Kubernetes exec connection helper
+type: application
+version: 0.1.0

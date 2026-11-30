@@ -1,0 +1,63 @@
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: arc-cache-benchmark
+  annotations:
+    checkov.io/skip1: CKV_K8S_38=The controller creates and observes benchmark resources using its namespace-scoped Role.
+spec:
+  schedule: "0 0 1 1 *"
+  suspend: true
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: {{ .Values.activeDeadlineSeconds }}
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: benchmark-controller
+        spec:
+          serviceAccountName: benchmark-controller
+          automountServiceAccountToken: true
+          restartPolicy: Never
+          nodeSelector:
+{{ toYaml .Values.systemNodeSelector | indent 12 }}
+          tolerations:
+{{ toYaml .Values.tolerations | indent 12 }}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            fsGroup: 10001
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+            - name: controller
+              image: {{ .Values.image | quote }}
+              imagePullPolicy: {{ .Values.imagePullPolicy }}
+              command: [node, /app/benchmark.js, run]
+              env:
+                - {name: BENCHMARK_NAMESPACE, value: {{ .Release.Namespace | quote }}}
+                - {name: DEPLOYMENT_COMMIT, value: {{ .Values.deploymentCommit | quote }}}
+                - {name: BENCHMARK_IMAGE, value: {{ .Values.benchmarkImage | quote }}}
+                - {name: BENCHMARK_METER_IMAGE, value: {{ .Values.image | quote }}}
+                - {name: BENCHMARK_KIND_FIXTURE, value: {{ .Values.kindFixture | quote }}}
+                - {name: BENCHMARK_NODE_SELECTOR, value: {{ .Values.nodeSelector | quote }}}
+                - {name: BENCHMARK_CONTAINERD_PATH, value: {{ .Values.containerdPath | quote }}}
+                - {name: BENCHMARK_CACHE_AUTH_SHA256, value: {{ .Values.cacheAuthSha256 | quote }}}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: [ALL]}
+              resources:
+                requests: {cpu: 100m, memory: 128Mi}
+                limits: {cpu: "1", memory: 512Mi}
+              volumeMounts:
+                - {name: code, mountPath: /app, readOnly: true}
+                - {name: results, mountPath: /results}
+          volumes:
+            - name: code
+              configMap: {name: arc-cache-benchmark-code}
+            - name: results
+              persistentVolumeClaim: {claimName: arc-cache-benchmark-results}
