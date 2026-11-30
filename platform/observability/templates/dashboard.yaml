@@ -1,0 +1,72 @@
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: arc-cache-benchmark-dashboard
+  namespace: {{ .Release.Namespace }}
+  labels: {grafana_dashboard: "1"}
+data:
+  arc-cache-benchmark.json: |
+    {
+      "uid": "arc-cache-benchmark",
+      "title": "ARC cache benchmark",
+      "schemaVersion": 39,
+      "version": 1,
+      "tags": ["arc", "cache"],
+      "refresh": "30s",
+      "time": {"from": "now-24h", "to": "now"},
+      "panels": [
+        {
+          "id": 1, "type": "timeseries", "title": "Pull duration",
+          "gridPos": {"x": 0, "y": 0, "w": 12, "h": 8},
+          "fieldConfig": {"defaults": {"unit": "s"}, "overrides": []},
+          "targets": [{"expr": "arc_cache_benchmark_pull_seconds", "legendFormat": "{{`{{scenario}}`}} / {{`{{pair}}`}}", "refId": "A"}]
+        },
+        {
+          "id": 2, "type": "timeseries", "title": "Layer bytes",
+          "gridPos": {"x": 12, "y": 0, "w": 12, "h": 8},
+          "fieldConfig": {"defaults": {"unit": "bytes"}, "overrides": []},
+          "targets": [
+            {"expr": "arc_cache_benchmark_upstream_layer_bytes", "legendFormat": "upstream {{`{{scenario}}`}} / {{`{{pair}}`}}", "refId": "A"},
+            {"expr": "arc_cache_benchmark_peer_layer_bytes", "legendFormat": "peer {{`{{scenario}}`}} / {{`{{pair}}`}}", "refId": "B"}
+          ]
+        },
+        {
+          "id": 3, "type": "stat", "title": "Last completed benchmark",
+          "gridPos": {"x": 0, "y": 8, "w": 8, "h": 4},
+          "options": {"colorMode": "background"},
+          "fieldConfig": {"defaults": {
+            "noValue": "Not completed / unknown",
+            "mappings": [{"type": "value", "options": {
+              "0": {"text": "Fail", "color": "red"},
+              "1": {"text": "Pass", "color": "green"}
+            }}]
+          }, "overrides": []},
+          "targets": [{"expr": "arc_cache_benchmark_passed and on() (arc_cache_benchmark_completed_timestamp_seconds > 0) and on() (arc_cache_benchmark_in_progress == 0)", "refId": "A"}]
+        },
+        {
+          "id": 4, "type": "stat", "title": "Benchmark in progress",
+          "gridPos": {"x": 8, "y": 8, "w": 8, "h": 4},
+          "targets": [{"expr": "arc_cache_benchmark_in_progress", "refId": "A"}]
+        },
+        {
+          "id": 5, "type": "stat", "title": "Last completion",
+          "gridPos": {"x": 16, "y": 8, "w": 8, "h": 4},
+          "fieldConfig": {"defaults": {"unit": "dateTimeAsIso"}, "overrides": []},
+          "targets": [{"expr": "arc_cache_benchmark_completed_timestamp_seconds * 1000", "refId": "A"}]
+        },
+        {
+          "id": 6, "type": "stat", "title": "Benchmark exporter scrape",
+          "gridPos": {"x": 0, "y": 12, "w": 8, "h": 4},
+          "options": {"colorMode": "background"},
+          "fieldConfig": {"defaults": {
+            "noValue": "No telemetry",
+            "mappings": [{"type": "value", "options": {
+              "0": {"text": "Down", "color": "red"},
+              "1": {"text": "Up", "color": "green"}
+            }}]
+          }, "overrides": []},
+          "targets": [{"expr": "up{namespace=\"arc-benchmark\",service=\"arc-cache-benchmark\"}", "refId": "A"}]
+        }
+      ]
+    }

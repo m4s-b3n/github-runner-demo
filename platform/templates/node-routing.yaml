@@ -1,0 +1,133 @@
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cache-node-routing
+  namespace: cache
+data:
+  node-installer.sh: |
+{{ .Files.Get "cache/node-installer.sh" | indent 4 }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: cache-node-routing
+  namespace: cache
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: cache-node-routing
+rules:
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: cache-node-routing
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cache-node-routing
+subjects:
+  - kind: ServiceAccount
+    name: cache-node-routing
+    namespace: cache
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: cache-node-routing
+  namespace: cache
+  annotations:
+    checkov.io/skip1: CKV_K8S_37=Privileged host namespace entry cannot be constrained by container capability sets.
+    checkov.io/skip2: CKV_K8S_29=The node installer intentionally uses the host root context.
+    checkov.io/skip3: CKV_K8S_38=The installer labels only its node using its scoped service account.
+    checkov.io/skip4: CKV_K8S_23=Host containerd configuration requires root.
+    checkov.io/skip5: CKV_K8S_31=Privileged host namespace entry bypasses container seccomp profiles.
+    checkov.io/skip6: CKV_K8S_20=Kubernetes cannot combine privilege with disabled privilege escalation.
+    checkov.io/skip7: CKV_K8S_28=Capability drops do not constrain privileged host namespace entry.
+    checkov.io/skip8: CKV_K8S_16=The isolated pinned installer must enter host namespaces to configure transparent containerd routing.
+    checkov.io/skip9: CKV_K8S_17=The installer enters host PID 1 mount and network namespaces.
+    checkov.io/skip10: CKV_K8S_40=Host configuration requires root; normal runner Pods cannot use this account or privilege.
+spec:
+  selector:
+    matchLabels: {app: cache-node-routing}
+  template:
+    metadata:
+      labels: {app: cache-node-routing}
+      annotations:
+        checksum/script: {{ .Files.Get "cache/node-installer.sh" | sha256sum | quote }}
+    spec:
+      serviceAccountName: cache-node-routing
+      hostPID: true
+      nodeSelector:
+        kubernetes.io/os: linux
+        workload: github-runners
+      tolerations:
+        - key: workload
+          operator: Equal
+          value: github-runners
+          effect: NoSchedule
+      containers:
+        - name: routing
+          image: {{ .Values.cache.routingImage | quote }}
+          command: [bash, /installer/node-installer.sh]
+          securityContext:
+            privileged: true
+            readOnlyRootFilesystem: true
+          lifecycle:
+            preStop:
+              exec:
+                command:
+                  - bash
+                  - -c
+                  - |
+                    exec flock -x /work/label.lock bash -c 'touch /work/stopping; exec kubectl label node "$NODE_NAME" cache.github-runner-demo/ready- --overwrite --request-timeout=5s'
+          env:
+            - name: HOME
+              value: /work
+            - name: KUBECONFIG
+              value: /work/kubeconfig
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: CACHE_IP
+              value: {{ .Values.cache.clusterIP | quote }}
+          readinessProbe:
+            exec:
+              command: [test, -f, /work/ready]
+            periodSeconds: 5
+          livenessProbe:
+            exec:
+              command:
+                - bash
+                - -ec
+                - '[[ -f /work/ready ]] && (( $(date +%s) - $(stat -c %Y /work/ready) < 60 ))'
+            initialDelaySeconds: 60
+            periodSeconds: 20
+          resources:
+            requests: {cpu: 20m, memory: 64Mi}
+            limits: {cpu: 200m, memory: 128Mi}
+          volumeMounts:
+            - {name: hosts, mountPath: /host-certs}
+            - {name: script, mountPath: /installer, readOnly: true}
+            - {name: ca, mountPath: /cache-ca, readOnly: true}
+            - {name: work, mountPath: /work}
+      volumes:
+        - name: hosts
+          hostPath:
+            path: {{ .Values.cache.hostsDirectory | quote }}
+            type: DirectoryOrCreate
+        - name: script
+          configMap: {name: cache-node-routing}
+        - name: ca
+          secret:
+            secretName: cache-tls
+            items:
+              - {key: ca.crt, path: ca.crt}
+        - name: work
+          emptyDir: {medium: Memory}

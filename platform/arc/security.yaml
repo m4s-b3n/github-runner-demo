@@ -1,0 +1,247 @@
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: arc-default-deny
+  namespace: arc-system
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: arc-allow-required-egress
+  namespace: arc-system
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - ipBlock:
+            cidr: 10.0.0.0/16
+      ports:
+        - protocol: TCP
+          port: 443
+    - to:
+        - ipBlock:
+            cidr: 10.100.4.0/24
+      ports:
+        - protocol: TCP
+          port: 443
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+      ports:
+        - protocol: TCP
+          port: 443
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: arc-default-deny
+  namespace: arc-runners
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: arc-allow-all-egress
+  namespace: arc-runners
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress: [{}]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: arc-runner-pod-guard
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        arc.github-runner-demo/isolated: "true"
+    resourceRules:
+      - apiGroups:
+          - ""
+        apiVersions:
+          - v1
+        operations:
+          - CREATE
+          - UPDATE
+        resources:
+          - pods
+  validations:
+    - expression: "!has(object.spec.hostNetwork) || !object.spec.hostNetwork"
+      message: hostNetwork is not allowed in ARC namespaces
+    - expression: "!has(object.spec.hostPID) || !object.spec.hostPID"
+      message: hostPID is not allowed in ARC namespaces
+    - expression: "!has(object.spec.hostIPC) || !object.spec.hostIPC"
+      message: hostIPC is not allowed in ARC namespaces
+    - expression: "!has(object.spec.volumes) || object.spec.volumes.all(v, !has(v.hostPath))"
+      message: hostPath volumes are not allowed in ARC namespaces
+    - expression: "!has(object.spec.containers) || object.spec.containers.all(c, !has(c.securityContext) || !has(c.securityContext.privileged) || !c.securityContext.privileged)"
+      message: privileged containers are not allowed in ARC namespaces
+    - expression: "!has(object.spec.initContainers) || object.spec.initContainers.all(c, !has(c.securityContext) || !has(c.securityContext.privileged) || !c.securityContext.privileged)"
+      message: privileged init containers are not allowed in ARC namespaces
+    - expression: >-
+        (
+          request.userInfo.username == "system:serviceaccount:kube-system:replicaset-controller" &&
+          object.spec.serviceAccountName == "arc-app-secret-sync"
+        ) ||
+        (
+          (!has(object.spec.serviceAccountName) || object.spec.serviceAccountName != "arc-app-secret-sync") &&
+          (!has(object.metadata.labels) || !("azure.workload.identity/use" in object.metadata.labels) || object.metadata.labels["azure.workload.identity/use"] != "true") &&
+          (!has(object.spec.volumes) || object.spec.volumes.all(v,
+            (!has(v.csi) || v.csi.driver != "secrets-store.csi.k8s.io") &&
+            (!has(v.secret) || v.secret.secretName != "arc-github-app") &&
+            (!has(v.projected) || v.projected.sources.all(s, !has(s.secret) || s.secret.name != "arc-github-app"))
+          )) &&
+          (!has(object.spec.imagePullSecrets) || object.spec.imagePullSecrets.all(s, s.name != "arc-github-app")) &&
+          (!has(object.spec.containers) || object.spec.containers.all(c,
+            (!has(c.env) || c.env.all(e, !has(e.valueFrom) || !has(e.valueFrom.secretKeyRef) || e.valueFrom.secretKeyRef.name != "arc-github-app")) &&
+            (!has(c.envFrom) || c.envFrom.all(e, !has(e.secretRef) || e.secretRef.name != "arc-github-app"))
+          )) &&
+          (!has(object.spec.initContainers) || object.spec.initContainers.all(c,
+            (!has(c.env) || c.env.all(e, !has(e.valueFrom) || !has(e.valueFrom.secretKeyRef) || e.valueFrom.secretKeyRef.name != "arc-github-app")) &&
+            (!has(c.envFrom) || c.envFrom.all(e, !has(e.secretRef) || e.secretRef.name != "arc-github-app"))
+          ))
+        )
+      message: only the CSI secret-sync Deployment may use its identity or mount the GitHub App Secret
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: arc-runner-pod-guard
+spec:
+  policyName: arc-runner-pod-guard
+  validationActions:
+    - Deny
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        arc.github-runner-demo/isolated: "true"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: arc-runner-job-guard
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        arc.github-runner-demo/isolated: "true"
+    resourceRules:
+      - apiGroups:
+          - batch
+        apiVersions:
+          - v1
+        operations:
+          - CREATE
+          - UPDATE
+        resources:
+          - jobs
+  validations:
+    - expression: "!has(object.spec.template.spec.hostNetwork) || !object.spec.template.spec.hostNetwork"
+      message: hostNetwork is not allowed in ARC Jobs
+    - expression: "!has(object.spec.template.spec.hostPID) || !object.spec.template.spec.hostPID"
+      message: hostPID is not allowed in ARC Jobs
+    - expression: "!has(object.spec.template.spec.hostIPC) || !object.spec.template.spec.hostIPC"
+      message: hostIPC is not allowed in ARC Jobs
+    - expression: "!has(object.spec.template.spec.volumes) || object.spec.template.spec.volumes.all(v, !has(v.hostPath))"
+      message: hostPath volumes are not allowed in ARC Jobs
+    - expression: "!has(object.spec.template.spec.containers) || object.spec.template.spec.containers.all(c, !has(c.securityContext) || !has(c.securityContext.privileged) || !c.securityContext.privileged)"
+      message: privileged containers are not allowed in ARC Jobs
+    - expression: "!has(object.spec.template.spec.initContainers) || object.spec.template.spec.initContainers.all(c, !has(c.securityContext) || !has(c.securityContext.privileged) || !c.securityContext.privileged)"
+      message: privileged init containers are not allowed in ARC Jobs
+    # jscpd:ignore-start -- Jobs and Pods need independent fail-closed admission at their respective spec paths.
+    - expression: >-
+        (!has(object.spec.template.spec.serviceAccountName) || object.spec.template.spec.serviceAccountName != "arc-app-secret-sync") &&
+        (!has(object.spec.template.metadata.labels) || !("azure.workload.identity/use" in object.spec.template.metadata.labels) || object.spec.template.metadata.labels["azure.workload.identity/use"] != "true") &&
+        (!has(object.spec.template.spec.volumes) || object.spec.template.spec.volumes.all(v,
+          (!has(v.csi) || v.csi.driver != "secrets-store.csi.k8s.io") &&
+          (!has(v.secret) || v.secret.secretName != "arc-github-app") &&
+          (!has(v.projected) || v.projected.sources.all(s, !has(s.secret) || s.secret.name != "arc-github-app"))
+        )) &&
+        (!has(object.spec.template.spec.imagePullSecrets) || object.spec.template.spec.imagePullSecrets.all(s, s.name != "arc-github-app")) &&
+        (!has(object.spec.template.spec.containers) || object.spec.template.spec.containers.all(c,
+          (!has(c.env) || c.env.all(e, !has(e.valueFrom) || !has(e.valueFrom.secretKeyRef) || e.valueFrom.secretKeyRef.name != "arc-github-app")) &&
+          (!has(c.envFrom) || c.envFrom.all(e, !has(e.secretRef) || e.secretRef.name != "arc-github-app"))
+        )) &&
+        (!has(object.spec.template.spec.initContainers) || object.spec.template.spec.initContainers.all(c,
+          (!has(c.env) || c.env.all(e, !has(e.valueFrom) || !has(e.valueFrom.secretKeyRef) || e.valueFrom.secretKeyRef.name != "arc-github-app")) &&
+          (!has(c.envFrom) || c.envFrom.all(e, !has(e.secretRef) || e.secretRef.name != "arc-github-app"))
+        ))
+      message: runner Jobs cannot use the secret-sync identity, CSI driver, or GitHub App Secret
+    # jscpd:ignore-end
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: arc-runner-job-guard
+spec:
+  policyName: arc-runner-job-guard
+  validationActions:
+    - Deny
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        arc.github-runner-demo/isolated: "true"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: arc-secret-sync-connect-guard
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        arc.github-runner-demo/isolated: "true"
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CONNECT"]
+        resources: ["pods/exec", "pods/attach", "pods/portforward"]
+  validations:
+    - expression: '!request.name.startsWith("arc-app-secret-sync-")'
+      message: connections to secret-sync Pods are not allowed
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: arc-secret-sync-connect-guard
+spec:
+  policyName: arc-secret-sync-connect-guard
+  validationActions: ["Deny"]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        arc.github-runner-demo/isolated: "true"

@@ -1,0 +1,173 @@
+---
+# Kubernetes/JSON checks do not support the Terraform/Docker inline-ignore syntax.
+# Every exception is limited to the exact source file and the necessary rule.
+misconfigurations:
+  - id: AVD-KSV-01010
+    paths: [platform/arc/hook-template.yaml, platform/templates/arc-policy.yaml]
+    statement: Public Pod template; "key" is a toleration field, not key material.
+  - id: AVD-KSV-0109
+    paths: [platform/arc/hook-template.yaml, platform/templates/arc-policy.yaml]
+    statement: The automountServiceAccountToken boolean contains no token value.
+  - id: AVD-KSV-0125
+    paths:
+      - platform/arc/secret-sync.yaml
+      - platform/templates/arc-secret-sync.yaml
+      - platform/buildkit/templates/builder.yaml
+      - platform/benchmark-arc/templates/ca-sync.yaml
+      - platform/registry-cache/templates/routing-cleanup.yaml
+    statement: These exact templates use digest-pinned images from the documented upstream publishers (Kubernetes, Moby and Alpine).
+  - id: AVD-KSV-0001
+    paths: &receiver [platform/benchmark/receiver-pod.json]
+    statement: &nested-runtime >-
+      Privileged rootful containerd must match the AKS runtime for fresh-cache measurement.
+      It has no service-account token or host runtime socket; host binaries/libraries are read-only.
+      Privilege overrides capability drops and seccomp; fake hardening fields would be misleading.
+  - id: AVD-KSV-0003
+    paths: *receiver
+    statement: *nested-runtime
+  - id: AVD-KSV-0004
+    paths: *receiver
+    statement: *nested-runtime
+  - id: AVD-KSV-0012
+    paths: *receiver
+    statement: *nested-runtime
+  - id: AVD-KSV-0017
+    paths: *receiver
+    statement: *nested-runtime
+  - id: AVD-KSV-0020
+    paths: *receiver
+    statement: *nested-runtime
+  - id: AVD-KSV-0021
+    paths: *receiver
+    statement: *nested-runtime
+  - id: AVD-KSV-0023
+    paths: *receiver
+    statement: *nested-runtime
+  - id: AVD-KSV-0030
+    paths: *receiver
+    statement: *nested-runtime
+  - id: AVD-KSV-0104
+    paths: *receiver
+    statement: *nested-runtime
+  - id: AVD-KSV-0105
+    paths: *receiver
+    statement: *nested-runtime
+  - id: AVD-KSV-0106
+    paths: *receiver
+    statement: *nested-runtime
+  - id: AVD-KSV-0116
+    paths: *receiver
+    statement: *nested-runtime
+  - id: AVD-KSV-0121
+    paths: *receiver
+    statement: *nested-runtime
+  - id: AVD-KSV-01010
+    paths:
+      - platform/templates/meter-values.yaml
+      - platform/benchmark/templates/config.yaml
+      - platform/registry-cache/templates/configmap.yaml
+    statement: Embedded public JavaScript references TLS key paths and variables, never key contents.
+  - id: AVD-KSV-0109
+    paths:
+      - platform/templates/node-routing.yaml
+      - platform/benchmark/templates/config.yaml
+      - platform/registry-cache/templates/configmap.yaml
+    statement: Embedded code reads or obtains tokens at runtime; no credential is stored in these ConfigMaps.
+  - id: AVD-KSV-0001
+    paths: &routing [platform/templates/node-routing.yaml]
+    statement: &node-routing >-
+      Only the pinned node installer enters host mount/network namespaces to configure transparent
+      containerd routing and remove its owned configuration. Host PID, privilege and root are required;
+      ordinary runners cannot use this service account or create these privileged Pods.
+  - id: AVD-KSV-0003
+    paths: *routing
+    statement: *node-routing
+  - id: AVD-KSV-0004
+    paths: *routing
+    statement: *node-routing
+  - id: AVD-KSV-0010
+    paths: *routing
+    statement: *node-routing
+  - id: AVD-KSV-0012
+    paths: *routing
+    statement: *node-routing
+  - id: AVD-KSV-0017
+    paths: *routing
+    statement: *node-routing
+  - id: AVD-KSV-0020
+    paths: *routing
+    statement: *node-routing
+  - id: AVD-KSV-0021
+    paths: *routing
+    statement: *node-routing
+  - id: AVD-KSV-0023
+    paths: *routing
+    statement: *node-routing
+  - id: AVD-KSV-0030
+    paths: *routing
+    statement: *node-routing
+  - id: AVD-KSV-0104
+    paths: *routing
+    statement: *node-routing
+  - id: AVD-KSV-0106
+    paths: *routing
+    statement: *node-routing
+  - id: AVD-KSV-0118
+    paths: *routing
+    statement: *node-routing
+  - id: AVD-KSV-0125
+    paths: *routing
+    statement: The Alpine project's digest-pinned kubectl image is already the approved installer image.
+  - id: AVD-DS-0026
+    paths: [tests/fixtures/buildkit/Dockerfile]
+    statement: Build-only CLI fixture; no long-running service exists to healthcheck.
+  - id: AVD-KSV-0001
+    paths: &buildkit [platform/buildkit/templates/builder.yaml]
+    statement: &rootless-buildkit >-
+      The official rootless image needs writable RootlessKit setup, UID/GID 1000 subordinate-ID mappings,
+      SETUID/SETGID helpers and unconfined user-namespace mount operations.
+      It remains non-root, drops all other capabilities, has no API token and has bounded ephemeral state.
+  - id: AVD-KSV-0014
+    paths: *buildkit
+    statement: *rootless-buildkit
+  - id: AVD-KSV-0020
+    paths: *buildkit
+    statement: *rootless-buildkit
+  - id: AVD-KSV-0021
+    paths: *buildkit
+    statement: *rootless-buildkit
+  - id: AVD-KSV-0022
+    paths: *buildkit
+    statement: *rootless-buildkit
+  - id: AVD-KSV-0030
+    paths: *buildkit
+    statement: *rootless-buildkit
+  - id: AVD-KSV-0104
+    paths: *buildkit
+    statement: *rootless-buildkit
+  - id: AVD-KSV-0106
+    paths: *buildkit
+    statement: *rootless-buildkit
+  - id: AVD-KSV-0053
+    paths: *buildkit
+    statement: Official remote Buildx connects via pods/exec, restricted to the single buildkit-0 Pod in arc-buildkit.
+  - id: AVD-KSV-0048
+    paths: [platform/benchmark/templates/rbac.yaml]
+    statement: Isolated benchmark controllers must create/read/delete receiver Pods and create Jobs only within their benchmark namespace.
+  - id: AVD-KSV-0049
+    paths: [platform/benchmark/templates/rbac.yaml]
+    statement: The results service creates run-lock ConfigMaps; the controller can delete only the named benchmark-run-lock.
+  - id: AVD-KSV-0049
+    paths: [platform/benchmark-arc/templates/ca-sync.yaml]
+    statement: CA sync can get/patch only the named public-CA ConfigMap; it cannot write arbitrary ConfigMaps.
+  - id: AVD-KSV-0113
+    paths: [platform/benchmark-arc/templates/ca-sync.yaml]
+    statement: CA sync has get-only access to the named cache-server-ca Secret, not secret management permissions.
+  - id: AVD-KSV-0048
+    paths: [platform/registry-cache/templates/routing-cleanup.yaml]
+    statement: The pre-delete hook removes only the named cache-node-routing DaemonSet before its configuration disappears.
+  - id: AVD-KSV-0110
+    paths:
+      - platform/benchmark/templates/cronjob.yaml
+      - platform/benchmark/templates/results.yaml
+    statement: Helm installs these namespace-implicit resources into the non-default arc-benchmark release namespace.

@@ -1,0 +1,16 @@
+gitops/
+registry-cache/
+buildkit/
+benchmark-arc/
+observability/
+benchmark/templates/
+benchmark/Chart.yaml
+benchmark/values.yaml
+benchmark/README.md
+benchmark/analyze.js
+benchmark/barrier.js
+benchmark/benchmark.js
+benchmark/cache-window.js
+benchmark/meter-window.js
+benchmark/receiver-pod.json
+benchmark/sample.js

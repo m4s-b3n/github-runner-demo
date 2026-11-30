@@ -1,0 +1,6 @@
+---
+apiVersion: v2
+name: benchmark-observability
+description: Prometheus discovery and Grafana dashboard for the cache benchmark
+type: application
+version: 0.1.0

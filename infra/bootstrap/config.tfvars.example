@@ -1,0 +1,7 @@
+subscription_id   = "REPLACE_WITH_SUBSCRIPTION_UUID"
+prefix            = "arcdemo"
+github_repository = "m4s-b3n/github-runner-demo"
+location          = "westeurope"
+operator_api_cidrs = ["REPLACE_WITH_YOUR_PUBLIC_IPV4/32"]
+environments      = ["demo"]
+# Default footprint: two D4 system nodes and one to two D2 runner nodes.

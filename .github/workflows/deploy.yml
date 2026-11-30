@@ -1,0 +1,161 @@
+---
+name: Deploy environment
+
+# checkov:skip=CKV_GHA_7:Main-only environment/action inputs select bootstrapped targets, never arbitrary build source or shell code.
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: Preview only, or preview and apply the exact saved plan
+        type: choice
+        options: [plan, deploy]
+        default: deploy
+      environment:
+        description: Disposable workload environment
+        type: environment
+        required: true
+
+permissions:
+  contents: read
+
+# No workflow-level lock: queued jobs must not block nightly cleanup.
+# environment.sh uses an Azure blob lease only during actual cloud mutations.
+jobs:
+  plan:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    timeout-minutes: 30
+    outputs:
+      plan_prefix: ${{ steps.store.outputs.prefix }}
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      SELECTED_ENVIRONMENT: ${{ inputs.environment }}
+      WORKLOAD_ENVIRONMENTS: ${{ vars.WORKLOAD_ENVIRONMENTS }}
+      AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+      AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+      AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+      AZURE_KEY_VAULT_NAME: ${{ vars.AZURE_KEY_VAULT_NAME }}
+      TF_STATE_GROUP: ${{ vars.TF_STATE_GROUP }}
+      TF_STATE_ACCOUNT: ${{ vars.TF_STATE_ACCOUNT }}
+      TF_STATE_CONTAINER: ${{ vars.TF_STATE_CONTAINER }}
+      TF_PLAN_CONTAINER: ${{ vars.TF_PLAN_CONTAINER }}
+      AKS_KUBERNETES_VERSION: ${{ vars.AKS_KUBERNETES_VERSION }}
+      OPERATOR_API_CIDRS: ${{ vars.OPERATOR_API_CIDRS }}
+      ARC_VAULT_CLIENT_ID: ${{ vars.ARC_VAULT_CLIENT_ID }}
+      ARC_VAULT_CERT_VERSION: ${{ vars.ARC_VAULT_CERT_VERSION }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.17.2
+          terraform_wrapper: false
+      - name: Create Terraform preview
+        run: bash .github/scripts/environment.sh plan
+      - name: Refresh OIDC before accessing private plan storage
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Store protected one-day plan
+        id: store
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$TF_PLAN_CONTAINER" == "$SELECTED_ENVIRONMENT-plans" ]]
+          echo "prefix=$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          for file in arc-environment.tfplan arc-environment.tfplan.json terraform-plan.txt; do
+            az storage blob upload --account-name "$TF_STATE_ACCOUNT" \
+              --container-name "$TF_PLAN_CONTAINER" \
+              --name "$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT/$file" --file "$RUNNER_TEMP/$file" \
+              --auth-mode login --overwrite false --only-show-errors --output none
+          done
+          {
+            echo '## Terraform preview'
+            echo 'The saved plan is private Azure Blob data, not a public Actions artifact.'
+            echo 'Deploy automatically applies this exact checksum/commit/run-bound plan; stale state is rejected. Select plan-only for a preview without applying.'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    needs: plan
+    if: inputs.action == 'deploy' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    timeout-minutes: 120
+    # jscpd:ignore-start -- Separate jobs retain explicit environment-scoped OIDC configuration.
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      SELECTED_ENVIRONMENT: ${{ inputs.environment }}
+      WORKLOAD_ENVIRONMENTS: ${{ vars.WORKLOAD_ENVIRONMENTS }}
+      AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+      AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+      AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+      AZURE_KEY_VAULT_NAME: ${{ vars.AZURE_KEY_VAULT_NAME }}
+      TF_STATE_GROUP: ${{ vars.TF_STATE_GROUP }}
+      TF_STATE_ACCOUNT: ${{ vars.TF_STATE_ACCOUNT }}
+      TF_STATE_CONTAINER: ${{ vars.TF_STATE_CONTAINER }}
+      TF_PLAN_CONTAINER: ${{ vars.TF_PLAN_CONTAINER }}
+      PLAN_PREFIX: ${{ needs.plan.outputs.plan_prefix }}
+    # jscpd:ignore-end
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Require deliberate cost/cleanup configuration
+        shell: bash
+        env:
+          SCHEDULED_TEARDOWN_ENABLED: ${{ vars.SCHEDULED_TEARDOWN_ENABLED }}
+          ACKNOWLEDGE_BASELINE_COST: ${{ vars.ACKNOWLEDGE_BASELINE_COST }}
+        run: |
+          set -euo pipefail
+          [[ "$SCHEDULED_TEARDOWN_ENABLED" == true && "$ACKNOWLEDGE_BASELINE_COST" == '2xD4s_v5+1-2xD2s_v5' ]] || {
+            echo '::error::Rerun bootstrap to configure unattended demo cleanup, SCHEDULED_TEARDOWN_ENABLED and the supported VM footprint.'
+            exit 1
+          }
+      # jscpd:ignore-start -- Job isolation requires its own pinned authentication and tooling.
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.17.2
+          terraform_wrapper: false
+      # jscpd:ignore-end
+      - uses: Azure/use-kubelogin@0ce7c36141aa27d4934872cf00b0120804c98a29 # v1.3
+        with:
+          kubelogin-version: v0.2.22
+      - uses: Azure/setup-kubectl@bda439f5f36b99b262ebdcd3613869bddb064c8e # v5.2.0
+        with:
+          version: v${{ vars.AKS_KUBERNETES_VERSION }}
+      - uses: Azure/setup-azd@413f112a14d9b57e38ed09d704c451124cd4ff08 # v2.4.1
+        with:
+          version: 1.40.0
+      - name: Apply the saved plan and verify Flux readiness
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$TF_PLAN_CONTAINER" == "$SELECTED_ENVIRONMENT-plans" ]]
+          [[ "$PLAN_PREFIX" =~ ^[0-9]+/[0-9]+$ ]]
+          for file in arc-environment.tfplan arc-environment.tfplan.json; do
+            az storage blob download --account-name "$TF_STATE_ACCOUNT" \
+              --container-name "$TF_PLAN_CONTAINER" \
+              --name "$PLAN_PREFIX/$file" --file "$RUNNER_TEMP/$file" \
+              --auth-mode login --only-show-errors --output none
+          done
+          bash .github/scripts/environment.sh deploy

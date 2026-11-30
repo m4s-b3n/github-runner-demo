@@ -1,0 +1,36 @@
+---
+namespace: cache
+createNamespace: false
+meterCode: ""
+routingCleanupImage: docker.io/alpine/k8s@sha256:f7dbea27672a55bc2b7dd17cdec2d7a03664a7abef9852cbb8be845d9e70c308
+
+nginx:
+  image: nginx:1.31.10@sha256:a786635fd3c7b9a57ea089ab1c0713e510f3b548b65fe699ce3d59e4a926b37e
+  imagePullPolicy: IfNotPresent
+  clusterIP: 10.0.80.80
+  nodeCIDR: 10.100.0.0/22
+  maxSize: "1000000000000"
+  inactive: 720h
+  pvcSize: 1024Gi
+  storageClassName: arc-cache-premium-v2
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { cpu: "2", memory: 1Gi }
+
+meter:
+  image: node:26.13.1-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5
+  imagePullPolicy: IfNotPresent
+  originIP: 10.0.80.81
+  peerIP: 10.0.80.82
+  resources:
+    requests: { cpu: 100m, memory: 128Mi }
+    limits: { cpu: "2", memory: 512Mi }
+
+benchmark:
+  enabled: false
+
+systemNodeSelector:
+  kubernetes.azure.com/mode: system
+tolerations:
+  - key: CriticalAddonsOnly
+    operator: Exists

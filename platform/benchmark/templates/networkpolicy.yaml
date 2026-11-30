@@ -1,0 +1,72 @@
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: arc-cache-benchmark-results}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: arc-cache-benchmark-results}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: monitoring}
+      ports: [{protocol: TCP, port: 8080}]
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: {{ .Values.triggerNamespace | quote }}}
+          podSelector:
+            matchLabels: {benchmark.github-runner-demo/trigger: "true"}
+      ports: [{protocol: TCP, port: 8080}, {protocol: TCP, port: 8443}]
+  # jscpd:ignore-start -- Each isolated benchmark component needs explicit API/DNS egress.
+  egress:
+    - to:
+        - ipBlock: {cidr: 0.0.0.0/0}
+      ports: [{protocol: TCP, port: 443}, {protocol: TCP, port: 6443}]
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {k8s-app: kube-dns}
+      ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+  # jscpd:ignore-end
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: arc-cache-benchmark-controller}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: benchmark-controller}
+  policyTypes: [Egress]
+  # jscpd:ignore-start -- The controller has its own selector but requires the same API/DNS boundary.
+  egress:
+    - to:
+        - ipBlock: {cidr: 0.0.0.0/0}
+      ports: [{protocol: TCP, port: 443}, {protocol: TCP, port: 6443}]
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {k8s-app: kube-dns}
+      ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+  # jscpd:ignore-end
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: arc-cache-benchmark-receiver}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: benchmark-receiver}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector: {matchLabels: {app: origin-meter}}
+        - podSelector: {matchLabels: {app: peer-meter}}
+      ports: [{protocol: TCP, port: 8443}]
+    # jscpd:ignore-start -- The receiver must independently resolve its meter services.
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {k8s-app: kube-dns}
+      ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+    # jscpd:ignore-end

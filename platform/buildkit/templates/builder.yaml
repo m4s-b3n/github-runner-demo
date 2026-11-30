@@ -1,0 +1,134 @@
+---
+apiVersion: trust.cert-manager.io/v1alpha1
+kind: Bundle
+metadata:
+  name: arc-buildkit-cache-ca
+spec:
+  sources:
+    - secret:
+        name: cache-tls
+        key: ca.crt
+  target:
+    configMap:
+      key: ca.crt
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: arc-buildkit
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: buildkit
+  namespace: arc-buildkit
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: buildkit-client
+  namespace: arc-buildkit
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    resourceNames: [buildkit-0]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [pods/exec]
+    resourceNames: [buildkit-0]
+    verbs: [get, create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: buildkit-client
+  namespace: arc-buildkit
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: buildkit-client
+subjects:
+  - kind: ServiceAccount
+    name: arc-buildkit-client
+    namespace: arc-runners
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: buildkit-config
+  namespace: arc-buildkit
+data:
+  buildkitd.toml: |
+    [registry."ghcr.io"]
+      mirrors = [{{ .Values.cacheIP | quote }}]
+    [registry.{{ .Values.cacheIP | quote }}]
+      ca = ["/etc/buildkit/cache-ca/ca.crt"]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: buildkit
+  namespace: arc-buildkit
+  annotations:
+    checkov.io/skip1: CKV_K8S_22=RootlessKit needs a writable user namespace setup; build state is bounded and ephemeral.
+    checkov.io/skip2: CKV_K8S_31=RootlessKit requires user-namespace mount operations blocked by RuntimeDefault.
+    checkov.io/skip3: CKV_K8S_25=Only SETUID and SETGID are added for the rootless image's subordinate UID/GID mappings.
+    checkov.io/skip4: CKV_K8S_20=The rootless newuidmap/newgidmap helpers require setuid escalation inside user namespaces.
+    checkov.io/skip5: CKV_K8S_40=The pinned rootless image maps subordinate IDs for UID 1000; changing the UID breaks those mappings.
+spec:
+  serviceName: buildkit
+  replicas: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: buildkit}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: buildkit}
+      annotations:
+        checksum/config: {{ printf "%s" .Values.cacheIP | sha256sum | quote }}
+    spec:
+      serviceAccountName: buildkit
+      automountServiceAccountToken: false
+      nodeSelector:
+        workload: github-runners
+        cache.github-runner-demo/ready: "true"
+      tolerations:
+        - key: workload
+          operator: Equal
+          value: github-runners
+          effect: NoSchedule
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile: {type: Unconfined}
+        appArmorProfile: {type: Unconfined}
+      containers:
+        - name: buildkitd
+          image: {{ .Values.image | quote }}
+          args: [--oci-worker-no-process-sandbox, --config, /etc/buildkit/buildkitd.toml]
+          readinessProbe:
+            exec: {command: [buildctl, debug, workers]}
+            periodSeconds: 10
+          livenessProbe:
+            exec: {command: [buildctl, debug, workers]}
+            initialDelaySeconds: 30
+            periodSeconds: 30
+          securityContext:
+            allowPrivilegeEscalation: true
+            privileged: false
+            capabilities:
+              drop: [ALL]
+              add: [SETUID, SETGID]
+          resources:
+{{ toYaml .Values.resources | indent 12 }}
+          volumeMounts:
+            - {name: state, mountPath: /home/user/.local/share/buildkit}
+            - {name: config, mountPath: /etc/buildkit, readOnly: true}
+            - {name: cache-ca, mountPath: /etc/buildkit/cache-ca, readOnly: true}
+      volumes:
+        - name: state
+          emptyDir: {sizeLimit: {{ .Values.stateSize | quote }}}
+        - name: config
+          configMap: {name: buildkit-config}
+        - name: cache-ca
+          configMap: {name: arc-buildkit-cache-ca}

@@ -1,0 +1,45 @@
+---
+version: 2
+updates:
+  - package-ecosystem: "devcontainers"
+    directory: "/"
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+  - package-ecosystem: "terraform"
+    directory: "/infra/bootstrap"
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+  - package-ecosystem: "terraform"
+    directory: "/infra/environment"
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+  - package-ecosystem: "helm"
+    directories:
+      - "/platform"
+      - "/platform/registry-cache"
+      - "/platform/benchmark"
+      - "/platform/benchmark-arc"
+      - "/platform/buildkit"
+      - "/platform/observability"
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7

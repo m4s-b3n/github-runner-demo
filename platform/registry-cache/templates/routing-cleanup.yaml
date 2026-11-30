@@ -1,0 +1,86 @@
+---
+{{- if not .Values.benchmark.enabled }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: cache-routing-cleanup
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    helm.sh/hook: pre-delete
+    helm.sh/hook-weight: "-30"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: cache-routing-cleanup
+  namespace: cache
+  annotations:
+    helm.sh/hook: pre-delete
+    helm.sh/hook-weight: "-30"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+rules:
+  - apiGroups: [apps]
+    resources: [daemonsets]
+    resourceNames: [cache-node-routing]
+    verbs: [get, list, watch, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: cache-routing-cleanup
+  namespace: cache
+  annotations:
+    helm.sh/hook: pre-delete
+    helm.sh/hook-weight: "-20"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: cache-routing-cleanup
+subjects:
+  - kind: ServiceAccount
+    name: cache-routing-cleanup
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: cache-routing-cleanup
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    checkov.io/skip1: CKV_K8S_38=The pre-delete job needs its narrowly scoped account to delete only the routing DaemonSet.
+    helm.sh/hook: pre-delete
+    helm.sh/hook-weight: "-10"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 240
+  template:
+    spec:
+      serviceAccountName: cache-routing-cleanup
+      restartPolicy: Never
+      securityContext: {fsGroup: 10001}
+      nodeSelector: {kubernetes.azure.com/mode: system}
+      tolerations: [{key: CriticalAddonsOnly, operator: Exists}]
+      containers:
+        - name: cleanup
+          image: {{ .Values.routingCleanupImage | quote }}
+          command: [kubectl, delete, daemonset/cache-node-routing, -n, cache, --ignore-not-found, --cascade=foreground, --wait=true, --timeout=180s]
+          env: [{name: HOME, value: /work}]
+          volumeMounts: [{name: work, mountPath: /work}]
+          resources:
+            requests: {cpu: 20m, memory: 64Mi}
+            limits: {cpu: 200m, memory: 128Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            seccompProfile: {type: RuntimeDefault}
+      volumes:
+        - name: work
+          emptyDir: {}
+{{- end }}

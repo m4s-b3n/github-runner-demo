@@ -1,0 +1,13 @@
+---
+exit-code: 1
+exit-on-eol: 2
+ignorefile: .github/linters/.trivyignore.yaml
+scan:
+  disable-telemetry: true
+  scanners: [vuln, misconfig, secret]
+  file-patterns:
+    - helm:.*[.](js|sh)$
+misconfiguration:
+  helm:
+    values:
+      - .github/linters/helm-values.json

@@ -1,0 +1,101 @@
+---
+{{- $namespace := include "registry-cache.namespace" . }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: registry-cache, namespace: {{ $namespace }}}
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- if .Values.nginx.storageClassName }}
+  storageClassName: {{ .Values.nginx.storageClassName | quote }}
+  {{- end }}
+  resources:
+    requests: {storage: {{ .Values.nginx.pvcSize | quote }}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: registry-cache, namespace: {{ $namespace }}}
+spec:
+  {{- if .Values.nginx.clusterIP }}
+  clusterIP: {{ .Values.nginx.clusterIP | quote }}
+  {{- end }}
+  selector: {app: registry-cache}
+  ports:
+    - {name: https, port: 443, targetPort: 8443}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: registry-cache, namespace: {{ $namespace }}}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: registry-cache}
+  template:
+    metadata:
+      labels: {app: registry-cache}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum | quote }}
+    spec:
+      automountServiceAccountToken: false
+      nodeSelector:
+{{ toYaml .Values.systemNodeSelector | indent 8 }}
+      tolerations:
+{{ toYaml .Values.tolerations | indent 8 }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: nginx
+          image: {{ .Values.nginx.image | quote }}
+          imagePullPolicy: {{ .Values.nginx.imagePullPolicy }}
+          command: [nginx, -c, /etc/registry-cache/nginx.conf, -g, "daemon off;"]
+          ports:
+            - {name: https, containerPort: 8443}
+          readinessProbe:
+            tcpSocket: {port: https}
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket: {port: https}
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+{{ toYaml .Values.nginx.resources | indent 12 }}
+          volumeMounts:
+            - {name: config, mountPath: /etc/registry-cache, readOnly: true}
+            - {name: cache, mountPath: /cache}
+            - {name: tmp, mountPath: /tmp}
+            - {name: frontend, mountPath: /tls/frontend, readOnly: true}
+            - {name: origin-ca, mountPath: /tls/origin-ca, readOnly: true}
+            - {name: origin-client, mountPath: /tls/origin-client, readOnly: true}
+            {{- if .Values.benchmark.enabled }}
+            - {name: peer-ca, mountPath: /tls/peer-ca, readOnly: true}
+            {{- end }}
+      volumes:
+        - name: config
+          configMap: {name: registry-cache-config}
+        - name: cache
+          persistentVolumeClaim: {claimName: registry-cache}
+        - name: tmp
+          emptyDir: {sizeLimit: 256Mi}
+        - name: frontend
+          secret: {secretName: cache-tls}
+        - name: origin-ca
+          secret:
+            secretName: cache-server-ca
+            items: [{key: tls.crt, path: tls.crt}]
+        - name: origin-client
+          secret: {secretName: cache-origin-client}
+        {{- if .Values.benchmark.enabled }}
+        - name: peer-ca
+          secret:
+            secretName: cache-peer-client-ca
+            items: [{key: tls.crt, path: tls.crt}]
+        {{- end }}

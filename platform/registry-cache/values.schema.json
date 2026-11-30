@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "required": ["namespace", "meterCode", "nginx", "meter"],
+  "properties": {
+    "namespace": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 63,
+      "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+    },
+    "createNamespace": { "type": "boolean" },
+    "meterCode": { "type": "string", "minLength": 1 },
+    "benchmark": {
+      "type": "object",
+      "properties": { "enabled": { "type": "boolean" } }
+    },
+    "nginx": {
+      "type": "object",
+      "required": ["maxSize", "inactive", "pvcSize"],
+      "properties": {
+        "clusterIP": { "type": ["string", "null"], "pattern": "^([0-9.]+)?$" },
+        "nodeCIDR": { "type": "string", "pattern": "^[0-9.]+/[0-9]+$" },
+        "maxSize": { "type": "string", "pattern": "^[1-9][0-9]*[kKmMgG]?$" },
+        "inactive": { "type": "string", "pattern": "^[1-9][0-9]*[smhd]$" },
+        "pvcSize": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*(Ei|Pi|Ti|Gi|Mi|Ki|E|P|T|G|M|k)?$"
+        }
+      }
+    },
+    "meter": {
+      "type": "object",
+      "properties": {
+        "originIP": { "type": ["string", "null"], "pattern": "^([0-9.]+)?$" },
+        "peerIP": { "type": ["string", "null"], "pattern": "^([0-9.]+)?$" }
+      }
+    }
+  }
+}

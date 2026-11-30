@@ -1,0 +1,91 @@
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: arc-benchmark-ca-source, namespace: cache}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: benchmark-ca-sync, namespace: {{ .Release.Namespace }}}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: benchmark-ca-source, namespace: arc-benchmark}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [cache-server-ca]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: benchmark-ca-source, namespace: arc-benchmark}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: benchmark-ca-source}
+subjects:
+  - {kind: ServiceAccount, name: benchmark-ca-sync, namespace: {{ .Release.Namespace }}}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: benchmark-ca-target, namespace: cache}
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [arc-benchmark-ca-source]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: benchmark-ca-target, namespace: cache}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: benchmark-ca-target}
+subjects:
+  - {kind: ServiceAccount, name: benchmark-ca-sync, namespace: {{ .Release.Namespace }}}
+---
+apiVersion: trust.cert-manager.io/v1alpha1
+kind: Bundle
+metadata: {name: arc-benchmark-public-ca}
+spec:
+  sources:
+    - configMap: {name: arc-benchmark-ca-source, key: ca.crt}
+  target:
+    configMap: {key: ca.crt}
+    namespaceSelector:
+      matchLabels: {kubernetes.io/metadata.name: {{ .Release.Namespace }}}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: benchmark-ca-sync, namespace: {{ .Release.Namespace }}}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: benchmark-ca-sync}
+  policyTypes: [Ingress, Egress]
+  egress:
+    - ports: [{protocol: TCP, port: 443}, {protocol: TCP, port: 6443}]
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: benchmark-ca-sync-initial
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    checkov.io/skip1: CKV_K8S_38=CA sync needs the API; Roles restrict reads to one named Secret and writes to one public CA ConfigMap.
+spec:
+  backoffLimit: 5
+  template:
+{{ include "benchmark-arc.caSyncPod" . | indent 4 }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: benchmark-ca-sync
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    checkov.io/skip1: CKV_K8S_38=CA sync needs the API; Roles restrict reads to one named Secret and writes to one public CA ConfigMap.
+spec:
+  schedule: "*/5 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 3
+      template:
+{{ include "benchmark-arc.caSyncPod" . | indent 8 }}

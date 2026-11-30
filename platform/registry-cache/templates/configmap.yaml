@@ -1,0 +1,129 @@
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: registry-cache-config
+  namespace: {{ include "registry-cache.namespace" . }}
+data:
+  auth.js: |
+{{ .Files.Get "files/auth.js" | indent 4 }}
+  nginx.conf: |
+    load_module /usr/lib/nginx/modules/ngx_http_js_module.so;
+    worker_processes 2;
+    pid /tmp/nginx.pid;
+    error_log /dev/stderr warn;
+    events { worker_connections 1024; }
+    http {
+      js_import auth from /etc/registry-cache/auth.js;
+      log_format registry escape=json '{"time":"$time_iso8601","peer":"$remote_addr","method":"$request_method","uri":"$uri","status":$status,"bytes":$body_bytes_sent,"cache":"$upstream_cache_status"}';
+      access_log /dev/stdout registry;
+      client_body_temp_path /tmp/client;
+      proxy_temp_path /tmp/proxy;
+      fastcgi_temp_path /tmp/fastcgi;
+      uwsgi_temp_path /tmp/uwsgi;
+      scgi_temp_path /tmp/scgi;
+      proxy_cache_path /cache/data levels=1:2 keys_zone=images:64m inactive={{ .Values.nginx.inactive }} max_size={{ .Values.nginx.maxSize }} use_temp_path=off;
+      map $ssl_server_name $frontend_certificate { default /tls/frontend/tls.crt; }
+      map $ssl_server_name $frontend_key { default /tls/frontend/tls.key; }
+      map $uri $origin_certificate { default /tls/origin-client/tls.crt; }
+      map $uri $origin_key { default /tls/origin-client/tls.key; }
+      upstream origin_meter { server {{ include "registry-cache.serverName" . }}:443; }
+      server {
+        listen 8443 ssl;
+        client_max_body_size 1k;
+        ssl_certificate $frontend_certificate;
+        ssl_certificate_key $frontend_key;
+        ssl_protocols TLSv1.2 TLSv1.3;
+        {{- if .Values.benchmark.enabled }}
+        ssl_client_certificate /tls/peer-ca/tls.crt;
+        ssl_verify_client on;
+        {{- end }}
+        proxy_http_version 1.1;
+        proxy_pass_request_headers off;
+        proxy_set_header Connection "";
+        proxy_set_header Host ghcr.io;
+        proxy_set_header Accept $http_accept;
+        proxy_hide_header Location;
+        add_header X-Cache $upstream_cache_status always;
+        location = /v2/ {
+          limit_except GET HEAD { deny all; }
+          add_header Docker-Distribution-Api-Version registry/2.0 always;
+          return 200 "{}";
+        }
+        location ~ "^/v2/[a-z0-9._/-]+/(blobs|manifests)/sha256:[a-f0-9]{64}$" {
+          limit_except GET HEAD { deny all; }
+          proxy_cache images;
+          proxy_cache_key "$uri";
+          proxy_cache_valid 200 3650d;
+          proxy_ignore_headers Cache-Control Expires Set-Cookie Vary;
+          proxy_cache_lock on;
+          proxy_cache_lock_timeout 600s;
+          proxy_cache_lock_age 600s;
+          proxy_read_timeout 600s;
+          proxy_pass http://127.0.0.1:8081$uri;
+        }
+        location ~ "^/v2/[a-z0-9._/-]+/manifests/[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$" {
+          limit_except GET HEAD { deny all; }
+          proxy_buffering off;
+          proxy_set_header Connection "";
+          proxy_set_header Host ghcr.io;
+          proxy_set_header Accept $http_accept;
+          proxy_set_header If-None-Match $http_if_none_match;
+          proxy_set_header If-Modified-Since $http_if_modified_since;
+          proxy_read_timeout 600s;
+          proxy_pass http://127.0.0.1:8081$uri;
+        }
+        location / { return 404; }
+      }
+      server {
+        listen 127.0.0.1:8081;
+        client_max_body_size 1k;
+        access_log off;
+        proxy_buffering off;
+        proxy_http_version 1.1;
+        proxy_pass_request_headers off;
+        proxy_set_header Connection "";
+        proxy_set_header Host ghcr.io;
+        proxy_ssl_verify on;
+        proxy_ssl_verify_depth 4;
+        proxy_ssl_trusted_certificate /tls/origin-ca/tls.crt;
+        proxy_ssl_server_name on;
+        proxy_ssl_name {{ include "registry-cache.serverName" . }};
+        proxy_ssl_certificate $origin_certificate;
+        proxy_ssl_certificate_key $origin_key;
+        proxy_read_timeout 600s;
+        proxy_hide_header Location;
+        proxy_intercept_errors on;
+        error_page 301 302 303 307 308 = /_deny_redirect;
+        location = /_deny_redirect { internal; return 502; }
+        location = /_auth { internal; js_content auth.authorize; }
+        location = /_token {
+          internal;
+          proxy_set_header Host ghcr.io;
+          proxy_set_header Authorization "";
+          proxy_pass https://origin_meter/token$is_args$args;
+        }
+        location ~ "^/v2/[a-z0-9._/-]+/(blobs|manifests)/[^/]+$" {
+          limit_except GET HEAD { deny all; }
+          auth_request /_auth;
+          auth_request_set $registry_token $sent_http_x_registry_token;
+          proxy_set_header Host ghcr.io;
+          proxy_set_header Connection "";
+          proxy_set_header Authorization "Bearer $registry_token";
+          proxy_set_header Accept $http_accept;
+          proxy_set_header If-None-Match $http_if_none_match;
+          proxy_set_header If-Modified-Since $http_if_modified_since;
+          proxy_pass https://origin_meter$uri;
+        }
+        location / { return 404; }
+      }
+    }
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: registry-meter-code
+  namespace: {{ include "registry-cache.namespace" . }}
+data:
+  meter.js: |
+{{ required "meterCode must be supplied from platform/benchmark/meter.js" .Values.meterCode | indent 4 }}

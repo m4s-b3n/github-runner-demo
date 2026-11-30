@@ -1,0 +1,77 @@
+---
+{{- $namespace := include "registry-cache.namespace" . }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: registry-cache, namespace: {{ $namespace }}}
+spec:
+  podSelector: {matchLabels: {app: registry-cache}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    {{- if .Values.benchmark.enabled }}
+    - from:
+        - podSelector: {matchLabels: {app: peer-meter}}
+      ports: [{protocol: TCP, port: 8443}]
+    {{- else }}
+    - from:
+        - ipBlock: {cidr: {{ .Values.nginx.nodeCIDR | quote }}}
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: arc-buildkit}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: buildkit}}
+      ports: [{protocol: TCP, port: 8443}]
+    {{- end }}
+  egress:
+    - to:
+        - podSelector: {matchLabels: {app: origin-meter}}
+      ports: [{protocol: TCP, port: 8443}]
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {k8s-app: kube-dns}}
+      ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: origin-meter, namespace: {{ $namespace }}}
+spec:
+  podSelector: {matchLabels: {app: origin-meter}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector: {matchLabels: {app: registry-cache}}
+        {{- if .Values.benchmark.enabled }}
+        - podSelector: {matchLabels: {app.kubernetes.io/name: benchmark-receiver}}
+        {{- end }}
+      ports: [{protocol: TCP, port: 8443}]
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16]
+      ports: [{protocol: TCP, port: 443}]
+    # jscpd:ignore-start -- Separate cache/meter policies each require their own DNS rule.
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {k8s-app: kube-dns}}
+      ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+    # jscpd:ignore-end
+{{- if .Values.benchmark.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: peer-meter, namespace: {{ $namespace }}}
+spec:
+  podSelector: {matchLabels: {app: peer-meter}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector: {matchLabels: {app.kubernetes.io/name: benchmark-receiver}}
+      ports: [{protocol: TCP, port: 8443}]
+  egress:
+    - to:
+        - podSelector: {matchLabels: {app: registry-cache}}
+      ports: [{protocol: TCP, port: 8443}]
+    # jscpd:ignore-start -- The isolated peer meter also resolves its upstream service.
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {k8s-app: kube-dns}}
+      ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+    # jscpd:ignore-end
+{{- end }}

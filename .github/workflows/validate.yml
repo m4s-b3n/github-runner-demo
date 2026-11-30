@@ -1,0 +1,96 @@
+---
+name: Validate
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: validate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  super-linter:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Load shared Super-Linter configuration
+        run: grep -Ev '^(#|$)' .github/super-linter.env >> "$GITHUB_ENV"
+      - name: Lint repository
+        uses: super-linter/super-linter@2da136927bd4a73596db63044b504547c62cb854 # v9.0.0
+      - name: Scan every rendered Helm chart
+        uses: docker://ghcr.io/super-linter/super-linter:v9.0.0@sha256:7620fb6f07a1908b0642d9ddc4f49da7d9f2b9497bcafee4d3d151d1e5567c0b
+        with:
+          entrypoint: /bin/bash
+          args: -c "node --test tests/lint.test.js && bash scripts/lint-helm.sh"
+
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.17.2
+          terraform_wrapper: false
+      - uses: Azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.2
+          checksum-policy: required
+      - name: Internal shell safety and benchmark behavior
+        shell: bash
+        run: |
+          set -euo pipefail
+          shellcheck scripts/bootstrap.sh scripts/bootstrap/*.sh .github/scripts/*.sh platform/cache/*.sh tests/*.sh
+          bash tests/ci-azure.sh
+          node --test tests/*.test.js
+          bash tests/benchmark-meter-unit.sh
+          bash tests/benchmark-mtls.sh
+          for script in scripts/bootstrap.sh scripts/bootstrap/*.sh .github/scripts/*.sh; do
+            bash "$script" --help > /dev/null
+          done
+      - name: Native chart and GitOps validation
+        shell: bash
+        run: |
+          set -euo pipefail
+          helm lint platform --set arc.identityClientId=identity --set arc.keyVaultName=vault \
+            --set arc.tenantId=tenant --set arc.certificateVersion=version
+          helm lint platform/registry-cache --set-file meterCode=platform/benchmark/meter.js
+          helm lint platform/benchmark
+          helm lint platform/benchmark-arc platform/buildkit platform/observability
+          kubectl kustomize platform/gitops > /dev/null
+          bash tests/platform.sh
+          bash tests/registry-cache/render.sh
+      - name: Offline Terraform validation
+        shell: bash
+        run: |
+          set -euo pipefail
+          terraform fmt -check -recursive infra
+          terraform -chdir=infra/bootstrap init -backend=false -input=false -lockfile=readonly
+          terraform -chdir=infra/bootstrap validate
+          terraform -chdir=infra/bootstrap test
+          terraform -chdir=infra/environment init -backend=false -input=false -lockfile=readonly
+          terraform -chdir=infra/environment validate
+          terraform -chdir=infra/environment test
+      - name: Validate workflows
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz \
+            -o "$RUNNER_TEMP/actionlint.tar.gz"
+          printf '%s  %s\n' \
+            8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8 \
+            "$RUNNER_TEMP/actionlint.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/actionlint.tar.gz" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" -color
