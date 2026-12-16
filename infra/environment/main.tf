@@ -162,7 +162,7 @@ resource "azurerm_kubernetes_cluster" "demo" {
   # checkov:skip=CKV_AZURE_117:Azure-managed disk encryption is retained; a customer-key/DES recovery foundation is not part of this disposable profile.
   # checkov:skip=CKV_AZURE_170:Paid control-plane SLA is intentionally excluded from the disposable demo budget.
   # checkov:skip=CKV_AZURE_171:Exact patch versions are preflight-checked and deployed from reviewed commits; automatic patch drift defeats reproducible measurement.
-  # checkov:skip=CKV_AZURE_226:The supported low-cost Dsv5 profile has no local temporary disk for this ephemeral-OS policy.
+  # checkov:skip=CKV_AZURE_226:System Dsv5 nodes have no local temporary disk; the runner pool uses ephemeral OS disks.
   name                              = "${var.resource_group_name}-aks"
   location                          = data.azurerm_resource_group.workload.location
   resource_group_name               = data.azurerm_resource_group.workload.name
@@ -253,14 +253,16 @@ resource "azurerm_kubernetes_cluster_node_pool" "runners" {
   max_count               = 2
   max_pods                = 50
   host_encryption_enabled = true
-  os_disk_size_gb         = 128
-  os_disk_type            = "Managed"
-  mode                    = "User"
-  zones                   = [var.availability_zone]
-  vnet_subnet_id          = azurerm_subnet.aks.id
-  node_labels             = { workload = "github-runners" }
-  node_taints             = ["workload=github-runners:NoSchedule"]
-  tags                    = local.tags
+  # Image layers are unpacked into containerd's snapshot store on the OS disk;
+  # a local-SSD ephemeral disk avoids the managed disk's throughput cap.
+  os_disk_size_gb = 128
+  os_disk_type    = "Ephemeral"
+  mode            = "User"
+  zones           = [var.availability_zone]
+  vnet_subnet_id  = azurerm_subnet.aks.id
+  node_labels     = { workload = "github-runners" }
+  node_taints     = ["workload=github-runners:NoSchedule"]
+  tags            = local.tags
 }
 
 resource "azurerm_federated_identity_credential" "arc_app" {

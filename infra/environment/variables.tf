@@ -74,8 +74,13 @@ variable "kubernetes_version" {
 
 variable "node_vm_size" {
   type        = string
-  default     = "Standard_D2s_v5"
-  description = "Small 2-vCPU demo nodes; verify regional SKU/quota before deployment."
+  default     = "Standard_D4ds_v5"
+  description = "4-vCPU runner nodes whose local temp disk hosts the ephemeral OS disk (containerd image unpack); verify regional SKU/quota."
+  validation {
+    # Ephemeral OS needs a local temp disk (the "d" SKU feature) of at least 128 GiB, i.e. 4+ vCPUs in these families.
+    condition     = can(regex("^Standard_D(4|8|16)a?ds_v[56]$", var.node_vm_size))
+    error_message = "Use a 4-16 vCPU Ddsv5/Dadsv5/Ddsv6/Dadsv6 size; the ephemeral OS disk needs a local temp disk of at least 128 GiB."
+  }
 }
 
 variable "availability_zone" {

@@ -84,7 +84,7 @@ Terraform supplies static defaults.
 | `location`                      | `westeurope`                    | Azure region; check VM/zone availability before changing                                                         |
 | `environments`                  | `["demo"]`                      | Selectable disposable environments; each deployed environment adds its own VM footprint and is torn down nightly |
 | `monthly_budget_amount`         | `100`                           | Monthly alert in billing-currency units, not a spending cap; `null` in a vars file disables it                   |
-| `baseline_cost_acknowledgement` | `"2xD4s_v5+1-2xD2s_v5"`         | Compatibility setting for the supported demo footprint; leave at its default                                     |
+| `baseline_cost_acknowledgement` | `"2xD4s_v5+1-2xD4ds_v5"`        | Compatibility setting for the supported demo footprint; leave at its default                                     |
 
 The public CIDR allows **inbound Key Vault/AKS API access**, not a LAN subnet.
 Runner/job Pods and BuildKit already allow all outbound traffic.

@@ -81,6 +81,20 @@ The cache uses native NGINX eviction, not external filesystem deletion:
 Premium SSD v2 avoids the low baseline throughput of a small Premium v1 disk.
 The deployment is single-zone/single-replica; it is not an HA reference design.
 
+Cold image pulls on runner nodes cover more than the transfer time. In the AKS
+proof, the cache delivered 1.9 GB Super-Linter in roughly 15 s, but the pull
+took about 84 s. Most of the remaining time is local decompression/unpack.
+Runner nodes therefore use 4-vCPU `Standard_D4ds_v5` VMs with ephemeral OS
+disks on local SSD, which host containerd's image store. Changing either
+forces a runner pool replacement. Containerd's parallel unpack settings are not
+pursued: AKS exposes no supported containerd configuration, and the demo edits
+only the `ghcr.io` hosts file. Lazy pulling (eStargz, SOCI, Nydus, Artifact
+Streaming) needs converted images or snapshotters, so it is not transparent and is excluded.
+Cache disk throughput stays at 125 MB/s until the benchmark `timing` split shows
+that layer transfer dominates. StorageClass parameters are immutable, so raising
+the throughput requires recreating the class/PVC or using a `VolumeAttributesClass`.
+Not pre-pulling images is a requirement: job images are not known in advance.
+
 ### Why not the evaluated alternatives?
 
 | Option             | Reason not selected                                                                    |

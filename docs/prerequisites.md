@@ -106,13 +106,15 @@ an owner of its new apps/service principals for later maintenance.
 az aks get-versions --location westeurope -o table
 az vm list-usage --location westeurope -o table
 az vm list-skus --location westeurope --resource-type virtualMachines --all \
-  --query "[?name=='Standard_D2s_v5' || name=='Standard_D4s_v5'].{name:name,restrictions:restrictions}" -o json
+  --query "[?name=='Standard_D4ds_v5' || name=='Standard_D4s_v5'].{name:name,restrictions:restrictions}" -o json
 ```
 
 **Ready:** a stable supported AKS patch, both VM SKUs available in **zone 2**,
-and sufficient regional/DSv5 quota. The full footprint can reach **16 vCPUs**
-including the system upgrade surge. These checks do not guarantee live capacity.
-The baseline is two D4 system VMs plus one D2 runner VM, not one cheap VM.
+and sufficient regional, DSv5 (8) and DDSv5 (8) quota. The full footprint can reach
+**20 regional vCPUs** including one upgrade surge VM. These checks do not guarantee live capacity.
+The baseline is two D4 system VMs plus one D4ds runner VM, not one cheap VM.
+Runner VMs need the local temp disk for their ephemeral OS disk, where
+containerd unpacks image layers.
 Confirm current Azure prices before deploying. Bootstrap defaults to this
 bounded profile and configures the matching workflow variable automatically;
 no separate acknowledgement export is needed.

@@ -66,6 +66,8 @@ const runtimeSection =
   major >= 2 ? "io.containerd.cri.v1.runtime" : "io.containerd.grpc.v1.cri";
 // containerd 2 also hard-codes /run/containerd (a private emptyDir in the receiver
 // Pod) and fails CRI startup if it cannot create the CNI directory on the read-only root.
+// Pull concurrency deliberately keeps the host binary's defaults, matching the
+// AKS node runtime that ARC jobs use; the gate rejects any pull-tuning override.
 const config = `version = ${major >= 2 ? 3 : 2}
 root = "/work/root"
 state = "/work/state"
@@ -75,8 +77,6 @@ state = "/work/state"
   socket_path = "/work/nri/nri.sock"
 [plugins."${runtimeSection}".cni]
   conf_dir = "/work/cni"
-[plugins."${section}"]
-  max_concurrent_downloads = 1
 [plugins."${section}".registry]
   config_path = "/work/certs.d"
 `;

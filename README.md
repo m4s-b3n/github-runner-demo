@@ -131,8 +131,9 @@ demo's supported scope. See [registry boundaries](docs/decisions.md#transparent-
 
 ## Boundaries and costs
 
-The bounded profile has **two D4s_v5 system VMs and one warm D2s_v5 runner VM**,
-scaling to two runner VMs. ARC keeps zero idle runner Pods, not zero VMs.
+The bounded profile has **two D4s_v5 system VMs and one warm D4ds_v5 runner VM**,
+scaling to two runner VMs. Runner VMs use local-SSD ephemeral OS disks so image
+layers unpack faster. ARC keeps zero idle runner Pods, not zero VMs.
 This footprint is **per deployed environment**; extra environments multiply costs.
 Disks, networking and a vault private endpoint also cost money. Budget alerts
 are not a spending cap; review prices and destroy resources after use.

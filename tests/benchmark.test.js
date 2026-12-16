@@ -3,6 +3,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const {
   evaluate,
+  pullTiming,
   metrics,
   appliedCommit,
   digest,
@@ -247,7 +248,7 @@ function fixture() {
             "8329d8bca6d1ca8357ec2ee45495002e2b5676945bafb1480853ab763dbc26b4",
           crictl_version: "crictl version v1.37.0",
           containerd_config:
-            'root = "/work/root"\nstate = "/work/state"\naddress = "/work/containerd.sock"\nmax_concurrent_downloads = 1',
+            'root = "/work/root"\nstate = "/work/state"\naddress = "/work/containerd.sock"',
           registry_hosts: `server = "https://${base ? "origin" : "peer"}-meter.arc-benchmark.svc/v2"`,
           endpoint: `https://${base ? "origin" : "peer"}-meter.arc-benchmark.svc/v2`,
         },
@@ -351,6 +352,38 @@ test("exact raw bytes and derived counters are checked", () => {
   sample.evidence.sha256 = digest(f.files.get(sample.evidence.path));
   sample.upstream_layer_bytes++;
   assert.throws(() => evaluateFixture(f), /attribution/);
+});
+test("receiver runtime must keep node-default pull concurrency", () => {
+  const f = fixture(),
+    sample = f.measurements.samples[0];
+  const raw = JSON.parse(f.files.get(sample.evidence.path));
+  raw.pull.containerd_config += "\nmax_concurrent_downloads = 1";
+  const bytes = Buffer.from(JSON.stringify(raw));
+  f.files.set(sample.evidence.path, bytes);
+  sample.evidence.sha256 = digest(bytes);
+  assert.throws(() => evaluateFixture(f), /private runtime proof/);
+});
+test("pull timing splits layer transfer from the post-transfer tail", () => {
+  const blob = (started, completed, extra = {}) => ({
+    method: "GET",
+    blob: true,
+    status: 200,
+    started,
+    completed,
+    ...extra,
+  });
+  assert.deepEqual(
+    pullTiming({ ended: "2026-01-01T00:01:30.000Z" }, [
+      blob("2026-01-01T00:00:05.000Z", "2026-01-01T00:00:20.000Z"),
+      blob("2026-01-01T00:00:02.000Z", "2026-01-01T00:00:10.000Z"),
+      blob("2026-01-01T00:00:00.000Z", "2026-01-01T00:05:00.000Z", {
+        blob: false,
+      }),
+    ]),
+    { layer_transfer_seconds: 18, after_last_byte_seconds: 70 },
+  );
+  assert.equal(pullTiming({}, [blob("time", "time")]), null);
+  assert.equal(pullTiming({ ended: "2026-01-01T00:00:00Z" }, []), null);
 });
 test("rejects missing samples, local hits, and noncomparable profiles", () => {
   const f = fixture();

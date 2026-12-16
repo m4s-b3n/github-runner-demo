@@ -54,7 +54,12 @@ mount it read-only. No host crictl or package installation is required. The
 controller image contains Node, tar and trusted TLS roots. The CRI v1 tool
 supports Kubernetes v1.27 and newer; upstream recommends matching minor versions.
 Receivers require privileged execution in this isolated namespace. A run uses
-one seed plus five upstream/warm pairs, no retries.
+one seed plus five upstream/warm pairs, no retries. Receivers pull one image at a
+time but keep the host containerd's default layer download and unpack concurrency,
+like node job pulls; evaluation rejects concurrency overrides. The summary's
+`timing` entries split each pair pull into metered layer transfer and the
+remainder after the last body byte (mostly decompression/unpack). The remainder
+compares clocks across nodes. Both are informational, not gate inputs.
 Before AKS measurements, the mTLS probe resolves Super-Linter `v9.0.0` through
 the origin meter and requires the actual index body to hash to the pinned
 image digest. Kind fixtures explicitly skip this check and cannot pass AKS acceptance.

@@ -74,9 +74,9 @@ The routing DaemonSet creates the containerd hosts directory
 when absent, then verifies containerd actually uses it before installing its
 dedicated GHCR configuration.
 
-**Cost boundary per deployed environment:** two D4s_v5 system VMs plus one warm D2s_v5 runner VM,
+**Cost boundary per deployed environment:** two D4s_v5 system VMs plus one warm D4ds_v5 runner VM,
 scaling to two; disks, cache storage, private endpoint and outbound networking.
-Allow 16 DSv5 vCPUs including upgrade surge. Zero idle ARC runner Pods does
+Allow 8 DSv5 plus 8 DDSv5 vCPUs, and 4 more for upgrade surge. Zero idle ARC runner Pods does
 not mean zero VMs. The demo profile uses a 20 GB cache target and 32 Gi PVC,
 not the general 1 TB default; it is single-replica, not HA. Monitoring and the
 isolated benchmark cache also consume memory and storage within this footprint.
@@ -286,17 +286,18 @@ fi
 If that check shows no applicable assignment, create it:
 
 ```bash
-if [[ -z "${CLUSTER_ID:-}" ]]; then
+[[ -n "${CLUSTER_ID:-}" ]] || {
   printf '%s\n' 'ERROR: Run step 1 in this shell first.' >&2
-  false
-else
-  USER_ID="$(az ad signed-in-user show --query id -o tsv)" &&
-  [[ -n "$USER_ID" ]] &&
-  az role assignment create \
-    --assignee-object-id "$USER_ID" --assignee-principal-type User \
-    --role "AKS Monitoring Secret Reader" \
-    --scope "${CLUSTER_ID%/}/namespaces/monitoring"
-fi
+  exit 1
+}
+USER_ID="$(az ad signed-in-user show --query id -o tsv)"
+[[ -n "$USER_ID" ]] || {
+  printf '%s\n' 'ERROR: Could not resolve the signed-in user.' >&2
+  exit 1
+}
+az role assignment create --assignee-object-id "$USER_ID" \
+  --assignee-principal-type User --role "AKS Monitoring Secret Reader" \
+  --scope "${CLUSTER_ID%/}/namespaces/monitoring"
 ```
 
 This is a separate Azure permission change. Wait up to five minutes for

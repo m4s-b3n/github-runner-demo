@@ -75,10 +75,10 @@ resource "github_actions_variable" "environments" {
 
 variable "baseline_cost_acknowledgement" {
   type        = string
-  default     = "2xD4s_v5+1-2xD2s_v5"
+  default     = "2xD4s_v5+1-2xD4ds_v5"
   description = "Accepted baseline VM footprint; defaults to the documented bounded demo profile."
   validation {
-    condition     = var.baseline_cost_acknowledgement == "2xD4s_v5+1-2xD2s_v5"
-    error_message = "The supported demo baseline is \"2xD4s_v5+1-2xD2s_v5\"; review its VM, disk and private endpoint costs."
+    condition     = var.baseline_cost_acknowledgement == "2xD4s_v5+1-2xD4ds_v5"
+    error_message = "The supported demo baseline is \"2xD4s_v5+1-2xD4ds_v5\"; review its VM, disk and private endpoint costs."
   }
 }

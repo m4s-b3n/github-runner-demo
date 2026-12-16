@@ -116,6 +116,8 @@ run "secure_bounded_foundation" {
       azurerm_kubernetes_cluster_node_pool.runners.max_count == 2 &&
       azurerm_kubernetes_cluster_node_pool.runners.max_pods == 50 &&
       azurerm_kubernetes_cluster_node_pool.runners.host_encryption_enabled &&
+      azurerm_kubernetes_cluster_node_pool.runners.vm_size == "Standard_D4ds_v5" &&
+      azurerm_kubernetes_cluster_node_pool.runners.os_disk_type == "Ephemeral" &&
       toset(azurerm_kubernetes_cluster_node_pool.runners.zones) == toset(["2"])
     )
     error_message = "Keep the supported system minimum and bounded runner pool with one cache-bootstrap node."
@@ -224,6 +226,14 @@ run "require_explicit_deploy_inputs" {
     kubernetes_version = null
   }
   expect_failures = [azurerm_kubernetes_cluster.demo]
+}
+
+run "reject_runner_size_without_local_disk" {
+  command = plan
+  variables {
+    node_vm_size = "Standard_D2s_v5"
+  }
+  expect_failures = [var.node_vm_size]
 }
 
 run "require_admission_policy_support" {

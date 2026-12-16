@@ -122,7 +122,7 @@ jobs:
           ACKNOWLEDGE_BASELINE_COST: ${{ vars.ACKNOWLEDGE_BASELINE_COST }}
         run: |
           set -euo pipefail
-          [[ "$SCHEDULED_TEARDOWN_ENABLED" == true && "$ACKNOWLEDGE_BASELINE_COST" == '2xD4s_v5+1-2xD2s_v5' ]] || {
+          [[ "$SCHEDULED_TEARDOWN_ENABLED" == true && "$ACKNOWLEDGE_BASELINE_COST" == '2xD4s_v5+1-2xD4ds_v5' ]] || {
             echo '::error::Rerun bootstrap to configure unattended demo cleanup, SCHEDULED_TEARDOWN_ENABLED and the supported VM footprint.'
             exit 1
           }

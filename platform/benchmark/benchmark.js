@@ -45,6 +45,25 @@ const stats = (values) => {
   };
 };
 
+// Informational split of one pull into layer transfer and the time after the
+// last layer byte (decompression/snapshot commit). Transfer uses only the
+// serving meter's clock; the tail compares it with the receiver clock, so it
+// is approximate. Never used by the gate; null without parseable timestamps.
+function pullTiming(pull, served) {
+  const blobs = served.filter(
+    (r) => r.method === "GET" && r.blob && [200, 206].includes(r.status),
+  );
+  const first = Math.min(...blobs.map((r) => Date.parse(r.started)));
+  const last = Math.max(...blobs.map((r) => Date.parse(r.completed)));
+  const ended = Date.parse(pull?.ended);
+  if (!blobs.length || ![first, last, ended].every(Number.isFinite))
+    return null;
+  return {
+    layer_transfer_seconds: (last - first) / 1000,
+    after_last_byte_seconds: (ended - last) / 1000,
+  };
+}
+
 function evaluate(measurements, readEvidence, allowKind = false) {
   assert(
     /^benchmark-[0-9]+-[0-9a-f]{8}$/.test(measurements?.run || "") &&
@@ -107,7 +126,8 @@ function evaluate(measurements, readEvidence, allowKind = false) {
   );
   const pairs = new Map(),
     paths = new Set(),
-    ids = new Set();
+    ids = new Set(),
+    timings = [];
   let runtimeFingerprint;
   for (const sample of [measurements.seed, ...measurements.samples]) {
     assert(
@@ -180,7 +200,9 @@ function evaluate(measurements, readEvidence, allowKind = false) {
         raw.pull.containerd_config.includes(
           'address = "/work/containerd.sock"',
         ) &&
-        raw.pull.containerd_config.includes("max_concurrent_downloads = 1") &&
+        !/max_concurrent|concurrent_layer_fetch|transfer\.v1/.test(
+          raw.pull.containerd_config,
+        ) &&
         typeof raw.pull.registry_hosts === "string" &&
         raw.pull.registry_hosts.includes(`server = "${raw.pull.endpoint}"`),
       "Missing private runtime proof",
@@ -223,6 +245,12 @@ function evaluate(measurements, readEvidence, allowKind = false) {
       assert(sample.peer_layer_bytes > 0, "Seed has no peer-layer transfer");
       continue;
     }
+    timings.push({
+      id: sample.id,
+      scenario: sample.scenario,
+      pull_seconds: sample.pull_seconds,
+      ...pullTiming(raw.pull, sample.scenario === "upstream" ? origin : peer),
+    });
     const pair = pairs.get(sample.pair) || {};
     assert(!pair[sample.scenario], "Duplicate scenario");
     pair[sample.scenario] = sample;
@@ -266,6 +294,7 @@ function evaluate(measurements, readEvidence, allowKind = false) {
     faster_pairs: faster,
     minimum_upstream_layer_byte_reduction: minReduction,
     statistics: { upstream, "warm-peer": warm },
+    timing: timings,
     scope:
       measurements.platform === "kind"
         ? "Local fixture only; not AKS acceptance"
@@ -1717,6 +1746,7 @@ if (require.main === module)
   });
 module.exports = {
   evaluate,
+  pullTiming,
   metrics,
   appliedCommit,
   stats,
